@@ -5641,7 +5641,13 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
       {showEditMembre && editMembre && (
         <Modal onClose={() => setShowEditMembre(false)} title="Modifier un membre">
           <FormField label="Nom complet" placeholder="Ex. André Fotso" value={editNom} onChange={(e) => setEditNom(e.target.value)} />
-          <FormField label="Email" placeholder="Ex. andre.fotso@exemple.com" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+          <div>
+            <label className="adm-label" htmlFor="edit-email">Email (sert à la connexion)</label>
+            <input id="edit-email" className="adm-input" value={editEmail} readOnly disabled />
+            <div className="adm-aide">
+              L'email ne se modifie pas ici : c'est lui qui relie l'identifiant au compte de connexion. Le changer empêcherait le membre de se connecter.
+            </div>
+          </div>
           <FormField label="Téléphone" placeholder="Ex. 6XX XXX XXX" value={editTelephone} onChange={(e) => setEditTelephone(e.target.value)} />
           {peut("postes", "valider") && (
             <div>
@@ -5737,7 +5743,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
               try {
                 await modifierMembre(editMembre.profileId, {
                   nom: editNom.trim(),
-                  email: editEmail.trim(),
+                  // email volontairement absent : il doit rester celui du compte de connexion
                   telephone: editTelephone.trim(),
                 }); succesOp();
                 // Poste au bureau (et accès) : seulement s'il a changé
