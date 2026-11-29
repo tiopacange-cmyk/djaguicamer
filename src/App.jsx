@@ -2125,7 +2125,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
   const [postesCharges, setPostesCharges] = useState(false);
   useEffect(() => {
     if (!groupId) return;
-    fetchPostes(groupId).then(setPostesBureau).catch(() => setPostesBureau([])).finally(() => setPostesCharges(true));
+    fetchPostes(groupId).then(setPostesBureau).catch((e) => { console.error("Chargement des postes", e); setPostesBureau([]); }).finally(() => setPostesCharges(true));
   }, [groupId]);
   const droits = useMemo(() => droitsEffectifs(monMembre, postesBureau), [monMembre, postesBureau]);
   const posteActuel = postesBureau.find((p) => p.id === monMembre?.poste_id) || null;
@@ -2576,6 +2576,19 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
   const [editMembre, setEditMembre] = useState(null);
   const [editNom, setEditNom] = useState("");
   const [editPoste, setEditPoste] = useState(""); // "" = inchangé / aucun, "__aucun__" = retirer du bureau
+  // Recharge la liste des postes à chaque ouverture d'un formulaire membre :
+  // le chargement fait à l'ouverture de l'espace peut avoir échoué ou être périmé.
+  const [postesErreur, setPostesErreur] = useState("");
+  const formulaireMembreOuvert = showInviteMember || !!editMembre;
+  useEffect(() => {
+    if (!groupId || !formulaireMembreOuvert) return;
+    let actif = true;
+    setPostesErreur("");
+    fetchPostes(groupId, { creerSiVide: peut("postes", "valider") })
+      .then((p) => { if (actif) setPostesBureau(p); })
+      .catch((e) => { console.error(e); if (actif) setPostesErreur("Impossible de charger les postes : " + (e?.message || "erreur inconnue") + ". Recharge la page ou ouvre « Postes et droits »."); });
+    return () => { actif = false; };
+  }, [groupId, formulaireMembreOuvert]);
   const [editEmail, setEditEmail] = useState("");
   const [editTelephone, setEditTelephone] = useState("");
   const [editError, setEditError] = useState("");
@@ -5231,6 +5244,10 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
                 <option value="">Choisir un poste</option>
                 {postesBureau.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
+              {postesErreur && <div className="adm-msg adm-msg-erreur">{postesErreur}</div>}
+              {!postesErreur && postesBureau.length === 0 && (
+                <div className="adm-msg adm-msg-info">Chargement des postes… S'il n'en apparaît aucun, créez-les d'abord dans « Postes et droits ».</div>
+              )}
               <div className="adm-aide">
                 Les droits de chaque poste se règlent dans « Postes et droits », où vous pouvez aussi créer d'autres postes.
               </div>
@@ -5568,6 +5585,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
                   : <option value="">Aucun — membre simple</option>}
                 {postesBureau.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
+              {postesErreur && <div className="adm-msg adm-msg-erreur">{postesErreur}</div>}
               {editPoste && editPoste !== "__aucun__" && (
                 <div className="adm-aide">
                   Ce que ce poste pourra faire : {MODULES_DROITS.filter((m) => peutDroit(postesBureau.find((p) => p.id === editPoste)?.droits, m.cle, "saisir")).map((m) => m.libelle).join(", ") || "consulter seulement"}.
