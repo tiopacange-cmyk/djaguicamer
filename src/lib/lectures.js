@@ -39,6 +39,8 @@ export async function fetchOperationsEnAttente(groupId) {
   return data.map(versOp);
 }
 
+const NON_ENREGISTRE = "Rien n'a été enregistré : la base a refusé la modification (ce compte n'a pas le droit d'écrire dans ce groupe, ou la session a expiré). Reconnecte-toi avec un compte du bureau et recommence.";
+
 // numero = 1 ou 2 ; lignes = lignes relues (montant éventuellement corrigé)
 export async function enregistrerLecture(op, numero, { par, lignes }) {
   const total = lignes.reduce((s, l) => s + num(l.montant), 0);
@@ -50,16 +52,20 @@ export async function enregistrerLecture(op, numero, { par, lignes }) {
   if (numero === 2 && op.lecture1 && total !== op.lecture1.total) {
     champs = { lecture1_par: null, lecture1_le: null, lecture1_total: null, lecture2_par: null, lecture2_le: null, lecture2_total: null, statut: "saisie" };
   }
-  const { error } = await supabase.from("operations_en_attente").update({ ...champs, lignes, total }).eq("id", op.id);
+  // .select() : sans lui, une écriture refusée par la base (droits) passe
+  // pour une réussite silencieuse et l'étape ne bouge jamais.
+  const { data, error } = await supabase.from("operations_en_attente").update({ ...champs, lignes, total }).eq("id", op.id).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error(NON_ENREGISTRE);
   return { relire: champs.statut === "saisie" && numero === 2 };
 }
 
 export async function abandonnerOperation(op, { motif, par }) {
-  const { error } = await supabase.from("operations_en_attente").update({
+  const { data, error } = await supabase.from("operations_en_attente").update({
     statut: "abandonnee", parametres: { ...op.parametres, abandon: { motif, par, le: new Date().toISOString() } },
-  }).eq("id", op.id);
+  }).eq("id", op.id).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error(NON_ENREGISTRE);
 }
 
 // Exécute vraiment l'opération (soldes + SMS) après les deux lectures.
