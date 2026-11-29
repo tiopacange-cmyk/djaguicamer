@@ -65,11 +65,22 @@ import {
 // [montant]. Solde : [solde]." — le solde et les détails sont
 // facultatifs, certaines opérations (amende, prêt...) n'ont pas
 // de solde personnel à afficher.
-// SMS de bienvenue envoyé à la création d'un membre (texte validé par 3Tsolution).
+// SMS de bienvenue envoyé à la création d'un membre : toujours UN seul SMS
+// (160 caractères maximum). On prend la version la plus complète qui tient.
 // Sans ê/â/ç/’ : ces caractères font passer le SMS de 160 à 70 caractères.
 function msgBienvenue({ groupe, nom, slug, identifiant, motDePasse }) {
   const lien = `djangui.3tsolutioncm.com${slug ? "/" + slug : ""}`;
-  return `Bienvenue chez ${groupe}, ${nom} ! Votre compte est actif. Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse} (à changer à la 1re connexion).\nby 3TSOLUTION`;
+  const prenom = (nom || "").trim().split(/\s+/)[0] || "";
+  const sig = "\nby 3TSOLUTION";
+  const versions = [
+    `Bienvenue chez ${groupe}, ${nom} ! Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse}${sig}`,
+    `Bienvenue chez ${groupe}, ${prenom} ! Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse}${sig}`,
+    `Bienvenue chez ${groupe}, ${prenom} ! ${lien} Identifiant : ${identifiant} Mot de passe : ${motDePasse}${sig}`,
+    `${groupe} : bienvenue ${prenom} ! ${lien} Id : ${identifiant} Mdp : ${motDePasse}${sig}`,
+    `Bienvenue ${prenom} ! ${lien} Id : ${identifiant} Mdp : ${motDePasse}${sig}`,
+    `${lien} Id : ${identifiant} Mdp : ${motDePasse}`,
+  ];
+  return versions.find((v) => v.length <= 160) || versions[versions.length - 1].slice(0, 160);
 }
 
 function msgOperation(nom, operation, montant, solde, details) {
