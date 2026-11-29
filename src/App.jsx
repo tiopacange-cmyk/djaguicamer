@@ -335,8 +335,17 @@ export default function AppPrototype() {
           }
         }
         if (refus) {
-          setRefusLienGroupe(refus);
-          await signOut();
+          if (connexionLanceeIci) {
+            // Connexion tapée ici avec un compte refusé : on ferme la session
+            // de ce navigateur (pas celle des autres appareils).
+            setRefusLienGroupe(refus);
+            await signOut({ scope: "local" }).catch((e) => console.error("Déconnexion", e));
+          } else {
+            // Session ouverte dans un autre onglet (ex. Super Admin sur l'adresse
+            // principale) : on la laisse intacte, cet onglet affiche seulement
+            // la page de connexion avec une explication.
+            setRefusLienGroupe(`${refus} Un autre onglet de ce navigateur est connecté avec ce compte : ferme cet onglet, ou ouvre ce lien dans une fenêtre privée ou un autre navigateur.`);
+          }
           setConnecte(false);
           setMonProfil(null);
           setMesGroupes([]);
@@ -512,6 +521,12 @@ export default function AppPrototype() {
 // ÉCRAN 1 — CONNEXION
 // ============================================================
 // Lien de groupe dans l'adresse : djangui.3tsolutioncm.com/armens -> "armens"
+// Vrai seulement pendant une connexion lancée depuis CET onglet. La session
+// est partagée par tous les onglets du site : quand un autre onglet se
+// connecte, celui-ci reçoit aussi l'événement, et ne doit alors jamais
+// déconnecter la personne (sinon l'autre onglet se déconnecte « tout seul »).
+let connexionLanceeIci = false;
+
 function lireSlugAdresse() {
   if (typeof window === "undefined") return "";
   let premier = window.location.pathname.split("/").filter(Boolean)[0] || "";
@@ -569,12 +584,14 @@ function ConnexionScreen({ onLoggedIn, sombre, onBasculerMode, messageRefus = ""
     setErreur("");
     onEffacerRefus?.();
     try {
+      connexionLanceeIci = true;
       await signIn({ identifiant: identifiant.trim(), password });
-      onLoggedIn();
+      await onLoggedIn();
     } catch (e) {
       console.error("Erreur de connexion", e);
       setErreur("Identifiant ou mot de passe incorrect.");
     } finally {
+      connexionLanceeIci = false;
       setChargement(false);
     }
   };

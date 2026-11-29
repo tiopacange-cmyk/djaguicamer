@@ -33,8 +33,10 @@ export async function signIn({ identifiant, password }) {
 }
 
 // Déconnexion
-export async function signOut() {
-  const { error } = await supabase.auth.signOut();
+// scope "local" : ferme la session de ce navigateur seulement, sans
+// déconnecter les autres appareils de la personne (téléphone, autre PC).
+export async function signOut({ scope = "global" } = {}) {
+  const { error } = await supabase.auth.signOut({ scope });
   if (error) throw error;
 }
 
