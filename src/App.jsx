@@ -65,6 +65,13 @@ import {
 // [montant]. Solde : [solde]." — le solde et les détails sont
 // facultatifs, certaines opérations (amende, prêt...) n'ont pas
 // de solde personnel à afficher.
+// SMS de bienvenue envoyé à la création d'un membre (texte validé par 3Tsolution).
+// Sans ê/â/ç/’ : ces caractères font passer le SMS de 160 à 70 caractères.
+function msgBienvenue({ groupe, nom, slug, identifiant, motDePasse }) {
+  const lien = `djangui.3tsolutioncm.com${slug ? "/" + slug : ""}`;
+  return `Bienvenue chez ${groupe}, ${nom} ! Votre compte est actif. Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse} (à changer à la 1re connexion).\nby 3TSOLUTION`;
+}
+
 function msgOperation(nom, operation, montant, solde, details) {
   const fmt = (n) => `${Math.round(n || 0).toLocaleString("fr-FR")} FCFA`;
   let msg = `Bonjour ${nom}, opération réussie : ${operation} de ${fmt(montant)}.`;
@@ -470,7 +477,7 @@ export default function AppPrototype() {
         ) : groupeAdmin && vueEspacePersonnel ? (
           <MembreScreen groupId={groupeAdmin.group?.id} nomGroupe={groupeAdmin.group?.nom} profileId={monProfil?.id} nomComplet={monProfil?.nom_complet} />
         ) : groupeAdmin ? (
-          <AdminGroupeScreen groupId={groupeAdmin.group?.id} nomGroupe={groupeAdmin.group?.nom} utilisateur={monProfil?.nom_complet || ""} monMembre={groupeAdmin} />
+          <AdminGroupeScreen groupId={groupeAdmin.group?.id} nomGroupe={groupeAdmin.group?.nom} slugGroupe={groupeAdmin.group?.slug || ""} utilisateur={monProfil?.nom_complet || ""} monMembre={groupeAdmin} />
         ) : groupeMembreSimple ? (
           <MembreScreen groupId={groupeMembreSimple.group?.id} nomGroupe={groupeMembreSimple.group?.nom} profileId={monProfil?.id} nomComplet={monProfil?.nom_complet} />
         ) : (
@@ -2061,7 +2068,7 @@ function SuperAdminScreen() {
 // ============================================================
 // ÉCRAN 3 — ADMIN DE GROUPE (modules Tontine / Banque / Assurance / Bilan / Membres)
 // ============================================================
-function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = null }) {
+function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = "", monMembre = null }) {
   const { confirmer: confirmerFenetre, succes: succesOp, executer: executerOp, definirGarde } = useConfirmation();
   const confirmerOp = (titre, options = {}) => confirmerFenetre({ titre, ...options });
   const fmtFCFA = (n) => `${Math.round(n).toLocaleString("fr-FR")} FCFA`;
@@ -2541,6 +2548,9 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
   const [showInviteMember, setShowInviteMember] = useState(false);
   const [inviteNom, setInviteNom] = useState("");
   const [inviteTelephone, setInviteTelephone] = useState("");
+  const [inviteSmsBienvenue, setInviteSmsBienvenue] = useState(true);
+  const [inviteSmsStatut, setInviteSmsStatut] = useState(null); // { ok, texte }
+  const [inviteNomCree, setInviteNomCree] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteCaution, setInviteCaution] = useState("");
   const [inviteError, setInviteError] = useState("");
@@ -5147,6 +5157,10 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
           <FormField label="Nom complet" placeholder="Ex. André Fotso" value={inviteNom} onChange={(e) => setInviteNom(e.target.value)} />
           <FormField label="Email" placeholder="Ex. andre.fotso@exemple.com" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
           <FormField label="Téléphone" placeholder="Ex. 6XX XXX XXX" value={inviteTelephone} onChange={(e) => setInviteTelephone(e.target.value)} />
+          <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13.5px", cursor: "pointer", marginTop: "-4px" }}>
+            <input type="checkbox" checked={inviteSmsBienvenue} onChange={(e) => setInviteSmsBienvenue(e.target.checked)} />
+            Envoyer le SMS de bienvenue (lien, identifiant et mot de passe provisoire)
+          </label>
           <FormField label="Profession" placeholder="Ex. Enseignant, commerçant..." />
           <FormField label="Quartier / Milieu d'habitation" placeholder="Ex. Nkolbisson, Yaoundé" />
 
@@ -5269,15 +5283,20 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
             </div>
           )}
           {inviteSuccess && (
-            <div className="adm-msg adm-msg-succes" role="status">
+            <div className="adm-msg adm-msg-succes" role="status" style={{ display: "block" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
-                <CheckCircle2 size={14} /> Membre créé — {inviteNom} apparaît maintenant "en attente".
+                <CheckCircle2 size={14} /> Membre créé — {inviteNomCree} apparaît maintenant "en attente".
               </div>
               <div>Identifiant : <b>{inviteIdentifiant}</b></div>
               <div>Mot de passe temporaire : <b>{inviteMotDePasseTemp}</b></div>
               <div style={{ color: C.sub, fontSize: "12px", marginTop: "4px" }}>
                 Il pourra changer ce mot de passe une fois connecté à son compte.
               </div>
+              {inviteSmsStatut && (
+                <div style={{ marginTop: "6px", fontWeight: 600, color: inviteSmsStatut.ok ? undefined : "var(--danger)" }}>
+                  {inviteSmsStatut.texte}
+                </div>
+              )}
             </div>
           )}
 
@@ -5315,8 +5334,27 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
                 }
 
                 await rechargerMembres();
+
+                // SMS de bienvenue : n'empêche jamais la création du membre.
+                const telephone = inviteTelephone.trim();
+                let smsOk = false;
+                if (!inviteSmsBienvenue) setInviteSmsStatut(null);
+                else if (!telephone) setInviteSmsStatut({ ok: false, texte: "SMS de bienvenue non envoyé : aucun numéro de téléphone. Transmets l'identifiant et le mot de passe au membre." });
+                else {
+                  const envoi = await envoyerSMS({
+                    message: msgBienvenue({ groupe: nomGroupe || "votre groupe", nom: inviteNom.trim(), slug: slugGroupe, identifiant: resultat.identifiant, motDePasse: resultat.motDePasseTemp }),
+                    numeros: [telephone],
+                    groupId,
+                  });
+                  smsOk = !!envoi?.success;
+                  setInviteSmsStatut(smsOk
+                    ? { ok: true, texte: `SMS de bienvenue envoyé au ${telephone}.` }
+                    : { ok: false, texte: `SMS de bienvenue non envoyé${envoi?.error ? " (" + envoi.error + ")" : ""}. Transmets l'identifiant et le mot de passe au membre.` });
+                }
+
                 setInviteError("");
                 setInviteSuccess(true);
+                setInviteNomCree(inviteNom.trim());
                 setInviteIdentifiant(resultat.identifiant);
                 setInviteMotDePasseTemp(resultat.motDePasseTemp);
                 setInviteNom("");
@@ -5324,11 +5362,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, utilisateur = "", monMembre = n
                 setInviteEmail("");
                 setInviteCaution("");
                 setInviteVersementInitial("");
-                setTimeout(() => {
+                if (smsOk) setTimeout(() => {
                   setShowInviteMember(false);
                   setInviteSuccess(false);
                   setInviteIdentifiant("");
                   setInviteMotDePasseTemp("");
+                  setInviteSmsStatut(null);
                 }, 5000);
               } catch (e) {
                 console.error("Erreur d'invitation", e);
