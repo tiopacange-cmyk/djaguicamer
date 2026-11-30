@@ -154,7 +154,7 @@ begin
             'Administrateur : ' || coalesce((select p.nom_complet from group_members gm join profiles p on p.id = gm.profile_id where gm.id = admin), '?')
             || ' · Suppléant : ' || coalesce((select p.nom_complet from group_members gm join profiles p on p.id = gm.profile_id where gm.id = suppleant), 'aucun')
             || coalesce(' · Motif : ' || nullif(trim(motif), ''), ''), 'modification');
-  exception when undefined_table or undefined_column then null;
+  exception when others then null; -- le journal ne doit jamais bloquer la nomination
   end;
 end $$;
 grant execute on function public.djangui_nommer_administrateurs(uuid, uuid, uuid, text) to authenticated;
