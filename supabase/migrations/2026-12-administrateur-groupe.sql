@@ -15,8 +15,22 @@
 -- ============================================================
 
 -- ---------- 1. Colonnes ----------
-alter table public.groups add column if not exists administrateur_id uuid references public.group_members(id) on delete restrict;
-alter table public.groups add column if not exists suppleant_id uuid references public.group_members(id) on delete set null;
+-- Sans clé étrangère vers group_members : une 2e relation groups <-> group_members
+-- rendrait ambiguës les lectures « group_members + groups » de l'API
+-- (connexion impossible). La cohérence est assurée par les fonctions et
+-- le verrou djangui_garde_membre_admin (admin/suppléant non supprimables).
+alter table public.groups add column if not exists administrateur_id uuid;
+alter table public.groups add column if not exists suppleant_id uuid;
+do $$
+declare c record;
+begin
+  for c in select conname from pg_constraint
+           where conrelid = 'public.groups'::regclass and contype = 'f'
+             and confrelid = 'public.group_members'::regclass
+  loop
+    execute format('alter table public.groups drop constraint %I', c.conname);
+  end loop;
+end $$;
 
 -- ---------- 2. Rôle de la personne connectée dans un groupe ----------
 -- 'titulaire', 'suppleant' ou null.
@@ -261,4 +275,7 @@ select 'colonnes' as controle, count(*) as nb from information_schema.columns
   where table_schema = 'public' and table_name = 'groups' and column_name in ('administrateur_id', 'suppleant_id')
 union all select 'fonctions', count(*) from pg_proc
   where proname in ('djangui_role_admin', 'djangui_nommer_administrateurs', 'djangui_transferer_administrateur', 'djangui_definir_suppleant')
-union all select 'verrous', count(*) from pg_trigger where tgname in ('djangui_garde_groupe', 'djangui_garde_membre_admin');
+union all select 'verrous', count(*) from pg_trigger where tgname in ('djangui_garde_groupe', 'djangui_garde_membre_admin')
+union all select 'liens en trop (doit être 0)', count(*) from pg_constraint
+  where conrelid = 'public.groups'::regclass and contype = 'f' and confrelid = 'public.group_members'::regclass;
+notify pgrst, 'reload schema';
