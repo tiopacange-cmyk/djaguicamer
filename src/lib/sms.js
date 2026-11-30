@@ -81,13 +81,13 @@ export async function envoyerSMS({ message, numeros, destinataires, groupId, cat
 const versEnvoi = (r) => ({
   id: r.id, date: r.created_at, membreId: r.membre_id, membreNom: r.membre?.profile?.nom_complet || null,
   telephone: r.telephone || "", categorie: r.categorie, libelle: r.libelle || CATEGORIES_SMS[r.categorie] || "SMS",
-  message: r.message || "", statut: r.statut, raison: r.raison || "", renvoiDe: r.renvoi_de, envoyePar: r.envoye_par_nom || "",
+  message: r.message || "", statut: r.statut, raison: r.raison || "", renvoiDe: r.renvoi_de, envoyePar: r.envoye_par_nom || "", payeur: r.payeur || null,
 });
 
 // Renvoie null si la table n'existe pas encore (script SQL pas lancé).
 export async function fetchHistoriqueEnvois(groupId, { depuis, jusqua } = {}) {
   let q = supabase.from("sms_envois")
-    .select("id, created_at, membre_id, telephone, categorie, libelle, message, statut, raison, renvoi_de, envoye_par_nom, membre:group_members ( profile:profiles ( nom_complet ) )")
+    .select("*, membre:group_members ( profile:profiles ( nom_complet ) )")
     .eq("group_id", groupId).order("created_at", { ascending: false }).limit(2000);
   if (depuis) q = q.gte("created_at", depuis);
   if (jusqua) q = q.lt("created_at", jusqua);
@@ -106,7 +106,7 @@ export function envoisNonRegles(envois) {
     const racine = e.renvoiDe || e.id;
     if (vus.has(racine)) continue;
     vus.add(racine);
-    if (e.statut === "echec") resultat.push(e);
+    if (e.statut !== "envoye") resultat.push(e);
   }
   return resultat;
 }

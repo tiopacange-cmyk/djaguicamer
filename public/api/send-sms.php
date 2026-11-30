@@ -125,7 +125,7 @@ function rpcSupabase($supabaseUrl, $supabaseAnon, $jeton, $fonction, $params) {
 }
 
 // Note les SMS dans l'historique (table sms_envois). N'interrompt jamais l'envoi.
-function journaliser($numeros, $statut, $raison = null) {
+function journaliser($numeros, $statut, $raison = null, $payeurs = []) {
     global $supabaseUrl, $supabaseAnon, $m, $groupId, $membreDuNumero, $saisiDuNumero, $categorie, $libelle, $messageJournal, $renvoiDe;
     if (count($numeros) === 0) return false;
     $lignes = [];
@@ -133,7 +133,8 @@ function journaliser($numeros, $statut, $raison = null) {
         $saisi = $saisiDuNumero[$n] ?? $n;
         $lignes[] = [
             'membre_id' => $membreDuNumero[$saisi] ?? null, 'telephone' => $saisi, 'categorie' => $categorie,
-            'libelle' => $libelle, 'message' => $messageJournal, 'statut' => $statut, 'raison' => $raison, 'renvoi_de' => $renvoiDe,
+            'libelle' => $libelle, 'message' => $messageJournal, 'statut' => $statut, 'raison' => is_array($raison) ? ($raison[$n] ?? null) : $raison, 'renvoi_de' => $renvoiDe,
+            'payeur' => $payeurs[$n] ?? null,
         ];
     }
     [$st, $rep, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_journaliser', ['gid' => $groupId, 'lignes' => $lignes]);
@@ -152,16 +153,40 @@ if (count($msisdnNormalises) === 0) {
     repondre(400, ['error' => count($invalides) ? 'Numéro invalide : corriger le numéro du membre.' : 'Aucun numéro de téléphone valide.', 'journalise' => $journalInvalides || count($invalides) === 0]);
 }
 
-// La base vérifie : administrateur de CE groupe (ou super admin), et
-// crédit SMS suffisant. Elle renvoie le nom d'expéditeur du groupe :
-// le navigateur ne peut plus choisir l'expéditeur.
-[$statutAuto, $reponseAuto, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_autoriser', ['gid' => $groupId, 'nb' => count($msisdnNormalises)]);
+// Membre d'un numéro (normalisé), pour la base.
+function membreDe($n) {
+    global $membreDuNumero, $saisiDuNumero;
+    return $membreDuNumero[$saisiDuNumero[$n] ?? $n] ?? null;
+}
+
+// La base vérifie : bureau de CE groupe (ou super admin), stock du groupe,
+// et (si le groupe l'a choisi) le solde SMS de chaque membre. Elle renvoie
+// le nom d'expéditeur du groupe : le navigateur ne choisit pas l'expéditeur.
+$lignesPreparer = array_map(function ($n) { return ['numero' => $n, 'membre_id' => membreDe($n)]; }, $msisdnNormalises);
+[$statutAuto, $reponseAuto, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_preparer', ['gid' => $groupId, 'categorie' => $categorie, 'lignes' => $lignesPreparer]);
 $auto = json_decode((string) $reponseAuto, true);
+$soldesMembres = true;
+if ($statutAuto === 404 || (is_array($auto) && ($auto['code'] ?? '') === 'PGRST202')) {
+    // Base pas encore à jour (script du solde SMS par membre pas lancé) : ancien contrôle.
+    $soldesMembres = false;
+    [$statutAuto, $reponseAuto, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_autoriser', ['gid' => $groupId, 'nb' => count($msisdnNormalises)]);
+    $auto = json_decode((string) $reponseAuto, true);
+}
 if ($statutAuto !== 200 || !is_array($auto)) {
     $raison = is_array($auto) && isset($auto['message']) ? $auto['message'] : 'Envoi de SMS refusé.';
     echouer(403, $raison, $msisdnNormalises);
 }
 $senderId = ($auto['sender_id'] ?? '') ?: $senderIdDefaut;
+$payeurs = is_array($auto['payeurs'] ?? null) ? $auto['payeurs'] : [];
+$refus = is_array($auto['refus'] ?? null) ? $auto['refus'] : [];
+
+// Membres dont le solde SMS est épuisé : rien n'est envoyé, c'est noté.
+$aEnvoyer = array_values(array_filter($msisdnNormalises, function ($n) use ($refus) { return !isset($refus[$n]); }));
+$refuses = array_values(array_filter($msisdnNormalises, function ($n) use ($refus) { return isset($refus[$n]); }));
+$journalRefus = journaliser($refuses, 'non_envoye', $refus);
+if (count($aEnvoyer) === 0) {
+    repondre(409, ['error' => 'Solde SMS du membre épuisé : SMS non envoyé.', 'journalise' => $journalRefus, 'nonEnvoyes' => count($refuses)]);
+}
 
 [$statut, $reponse, $erreur] = appelHttp(($config['LMT_URL'] ?? '') ?: 'https://sms.lmtgroup.com/api/v1/pushes', [
     'Content-Type: application/json',
@@ -170,28 +195,33 @@ $senderId = ($auto['sender_id'] ?? '') ?: $senderIdDefaut;
 ], json_encode([
     'senderId' => $senderId,
     'message' => $message,
-    'msisdn' => $msisdnNormalises,
+    'msisdn' => $aEnvoyer,
     'flag' => $flag ?: 'GSM7',
     'maskedMsisdn' => false,
 ], JSON_UNESCAPED_UNICODE));
 
 if ($reponse === false) {
     error_log('Erreur d\'envoi SMS : ' . $erreur);
-    echouer(500, 'Erreur réseau lors de l\'envoi du SMS (serveur SMS injoignable).', $msisdnNormalises);
+    echouer(500, 'Erreur réseau lors de l\'envoi du SMS (serveur SMS injoignable).', $aEnvoyer);
 }
 
 $data = json_decode($reponse, true);
 if (!is_array($data)) $data = [];
 
 if ($statut !== 201) {
-    echouer($statut ?: 502, 'Refusé par l\'opérateur SMS : ' . ($data['message'] ?? 'erreur inconnue') . '.', $msisdnNormalises, ['details' => $data]);
+    echouer($statut ?: 502, 'Refusé par l\'opérateur SMS : ' . ($data['message'] ?? 'erreur inconnue') . '.', $aEnvoyer, ['details' => $data]);
 }
 
-// Décompte du crédit SMS par la base, après un envoi réussi.
-[$statutDecompte, $reponseDecompte, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_decompter', ['gid' => $groupId, 'nb' => count($msisdnNormalises)]);
+// Après un envoi réussi : la base débite le solde des membres et/ou le stock du groupe.
+if ($soldesMembres) {
+    $lignesDebit = array_map(function ($n) use ($payeurs) { return ['membre_id' => membreDe($n), 'payeur' => $payeurs[$n] ?? 'groupe']; }, $aEnvoyer);
+    [$statutDecompte, $reponseDecompte, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_debiter', ['gid' => $groupId, 'lignes' => $lignesDebit]);
+} else {
+    [$statutDecompte, $reponseDecompte, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_decompter', ['gid' => $groupId, 'nb' => count($aEnvoyer)]);
+}
 if ($statutDecompte < 200 || $statutDecompte >= 300) {
     error_log('Décompte SMS impossible pour ' . $groupId . ' : ' . $reponseDecompte);
 }
 
-$journalOk = journaliser($msisdnNormalises, 'envoye');
-repondre(200, array_merge(['success' => true], $data, ['journalise' => $journalOk, 'invalides' => $invalides]));
+$journalOk = journaliser($aEnvoyer, 'envoye', null, $payeurs);
+repondre(200, array_merge(['success' => true], $data, ['journalise' => $journalOk, 'invalides' => $invalides, 'nonEnvoyes' => count($refuses)]));

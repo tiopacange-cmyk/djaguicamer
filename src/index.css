@@ -2035,3 +2035,11 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .sms-onglets { margin-bottom: 18px; }
 @media (max-width: 640px) { .sms-recherche { margin-left: 0; width: 100%; } }
 .sms-vert { color: var(--success, #2e7d32); }
+.sms-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 6px; }
+.sms-mode { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
+.sms-mode span { color: var(--muted); font-size: 13px; }
+.sms-mode.est-actif { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.sms-mode:disabled { cursor: default; opacity: .85; }
+.sms-tarif { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.sms-tarif .bq-champ { min-width: 200px; }
+.sms-coche { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; margin: 6px 0; }

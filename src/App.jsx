@@ -8,13 +8,14 @@ import { fetchEpargnes, creerEpargne, enregistrerCotisationsEpargne, fetchHistor
 import { fetchConfigAssurance, sauvegarderConfigAssurance, fetchSoldesAssurance, enregistrerCotisationsAssurance, fetchTypesEvenement, creerTypeEvenement, fetchEvenements, declarerEvenement, fetchHistoriqueAssurance } from "./lib/assurance";
 import { fetchComptesBancaires, creerCompteBancaire, fetchSignataires, ajouterSignataire, fetchMouvementsCompte, creerMouvementExterne, fetchCategoriesFrais, creerCategorieFrais, supprimerCategorieFrais, joindreRecu } from "./lib/depots_retrait";
 import { fetchThemeActuel, definirTheme } from "./lib/theme";
-import { fetchConfigAbonnementSms, definirConfigAbonnementSms, fetchMonAbonnementSms, toggleAbonnementSms, fetchAbonnesSms, fetchDejaPreleves, effectuerPrelevementSms, fetchCaisseSms } from "./lib/smsAbonnement";
+import { fetchConfigAbonnementSms, definirConfigAbonnementSms, fetchMonAbonnementSms, toggleAbonnementSms, fetchAbonnesSms, fetchDejaPreleves, effectuerPrelevementSms, fetchCaisseSms, fetchMonSoldeSms, fetchModeSms } from "./lib/smsAbonnement";
 import { fetchRapportJournalier, fetchRapportMensuel, fetchBilanAnnuel } from "./lib/rapports";
 import { fetchSeances, creerSeance, enregistrerCompteRendu, supprimerSeance, fetchPresences, enregistrerPresences, fetchTauxPresence, fetchTypesAmendesSeance, creerTypeAmendeSeance, modifierTypeAmendeSeance, supprimerTypeAmendeSeance, fetchAmendesSeance, appliquerAmendeSeance, fetchCaisseAmendes, payerAmendeSeance } from "./lib/seances";
 import { fetchCaisseRafraichissement, fetchRafraichissements, creerRafraichissement, fetchTypesDepenses, creerTypeDepense, supprimerTypeDepense, fetchDepenses, creerDepense, libelleSourceDepense } from "./lib/depenses";
 import { envoyerSMS } from "./lib/sms";
 import { msgBienvenue } from "./sms/messages";
 import HistoriqueSms from "./sms/HistoriqueSms";
+import SmsCredits from "./sms/SmsCredits";
 import RenvoyerAcces from "./sms/RenvoyerAcces";
 import { ChampDate } from "./ui/ChampDate";
 import BanqueModule from "./banque/BanqueModule";
@@ -3492,42 +3493,15 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 onSoldeChange={() => fetchSoldeSms(groupId).then((x) => setSmsSolde(x.solde)).catch(() => {})} />
             )}
 
-            {smsOnglet === "credits" && (<>
-
-            <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", marginBottom: "22px" }}>
-              <StatCard label="Crédits SMS restants" value={`${smsSolde} SMS`} icon={<Repeat size={16} />} />
-              <StatCard label="Caisse SMS (argent collecté)" value={fmtFCFA(soldeCaisseSms)} icon={<Repeat size={16} />} />
-              <StatCard label="Tarif abonnement" value={abonnementSmsConfig.prixMensuel > 0 ? `${fmtFCFA(abonnementSmsConfig.prixMensuel)}/mois` : "Non fixé"} icon={<CreditCard size={16} />} />
-            </div>
-
-            {smsSolde <= 0 && (
-              <div style={{ fontSize: "13.5px", color: C.warn, background: C.warnBg, border: `1px solid ${C.warn}44`, borderRadius: "10px", padding: "12px 14px", marginBottom: "18px" }}>
-                Le solde de crédits SMS de ton groupe est épuisé — les prochains SMS pourraient ne pas partir. Contacte le Super Admin de la plateforme pour en acheter, ou effectue les prélèvements d'abonnement du mois.
-              </div>
+            {smsOnglet === "credits" && (
+              <SmsCredits groupId={groupId} nomGroupe={nomGroupe} membres={membres} epargnes={epargnes} stock={smsSolde} caisse={soldeCaisseSms}
+                peutGerer={peut("sms", "saisir")}
+                onChange={async () => {
+                  fetchSoldeSms(groupId).then((x) => setSmsSolde(x.solde)).catch(() => {});
+                  fetchCaisseSms(groupId).then(setSoldeCaisseSms).catch(() => {});
+                  rechargerEpargnes();
+                }} />
             )}
-
-            <button
-              style={btnPrimary}
-              onClick={async () => {
-                setShowAbonnementSms(true);
-                setAbonnementSmsErreur("");
-                try {
-                  const [config, abonnes] = await Promise.all([fetchConfigAbonnementSms(groupId), fetchAbonnesSms(groupId)]);
-                  setAbonnementSmsConfig(config);
-                  setAbonnementSmsPrixInput(String(config.prixMensuel));
-                  setAbonnementSmsCreditsInput(String(config.credits));
-                  setAbonnesSmsListe(abonnes);
-                  const moisActuel = new Date().toISOString().slice(0, 7);
-                  const dejaPreleves = await fetchDejaPreleves(groupId, moisActuel);
-                  setSmsDejaPreleves(dejaPreleves);
-                } catch (e) {
-                  console.error("Erreur de chargement de l'abonnement SMS", e);
-                }
-              }}
-            >
-              <Repeat size={15} /> Gérer l'abonnement SMS
-            </button>
-            </>)}
           </>
         )}
 
@@ -3861,22 +3835,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
               <button style={btnPrimary} onClick={() => setShowExportBilan(true)}>Exporter le bilan annuel</button>
               <button
                 style={{ ...btnSecondary, color: C.vifBleu, borderColor: `${C.vifBleu}55` }}
-                onClick={async () => {
-                  setShowAbonnementSms(true);
-                  setAbonnementSmsErreur("");
-                  try {
-                    const [config, abonnes] = await Promise.all([fetchConfigAbonnementSms(groupId), fetchAbonnesSms(groupId)]);
-                    setAbonnementSmsConfig(config);
-                    setAbonnementSmsPrixInput(String(config.prixMensuel));
-                    setAbonnementSmsCreditsInput(String(config.credits));
-                    setAbonnesSmsListe(abonnes);
-                    const moisActuel = new Date().toISOString().slice(0, 7);
-                    const dejaPreleves = await fetchDejaPreleves(groupId, moisActuel);
-                    setSmsDejaPreleves(dejaPreleves);
-                  } catch (e) {
-                    console.error("Erreur de chargement de l'abonnement SMS", e);
-                  }
-                }}
+                onClick={() => { setSmsOnglet("credits"); setView("sms"); }}
               >
                 Abonnement SMS
               </button>
@@ -7245,182 +7204,6 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
         </Modal>
       )}
 
-      {showAbonnementSms && (
-        <Modal onClose={() => setShowAbonnementSms(false)} title="Abonnement SMS mensuel" icon={<Repeat />} accentColor={C.vifBleu}>
-          <div className="adm-msg adm-msg-info">
-            C'est toi (l'admin) qui coches les membres ayant accepté par contrat manuel. Le paiement alimente le pool de crédits SMS du groupe.
-          </div>
-
-          <div className="adm-surtitre">Tarif</div>
-          <div style={{ display: "flex", gap: "6px" }}>
-            <input
-              value={abonnementSmsPrixInput}
-              onChange={(e) => setAbonnementSmsPrixInput(e.target.value)}
-              placeholder="Prix mensuel (FCFA)"
-              className="adm-input adm-input-compact adm-flex"
-            />
-            <input
-              value={abonnementSmsCreditsInput}
-              onChange={(e) => setAbonnementSmsCreditsInput(e.target.value)}
-              placeholder="Crédits SMS offerts"
-              className="adm-input adm-input-compact adm-flex"
-            />
-            <button
-              disabled={abonnementSmsTarifEnCours}
-              onClick={async () => {
-                const prix = parseInt(abonnementSmsPrixInput.replace(/[^\d]/g, ""), 10) || 0;
-                const credits = parseInt(abonnementSmsCreditsInput.replace(/[^\d]/g, ""), 10) || 0;
-                if (!(await confirmerOp("Enregistrer la configuration de l'abonnement SMS ?"))) return;
-                setAbonnementSmsTarifEnCours(true);
-                setAbonnementSmsErreur("");
-                try {
-                  await definirConfigAbonnementSms(groupId, prix, credits); succesOp();
-                  setAbonnementSmsConfig({ prixMensuel: prix, credits });
-                } catch (e) {
-                  console.error("Erreur de mise à jour du tarif", e);
-                  setAbonnementSmsErreur(e.message || "Erreur lors de la mise à jour du tarif.");
-                } finally {
-                  setAbonnementSmsTarifEnCours(false);
-                }
-              }}
-              className="adm-btn adm-btn-compact adm-btn-primaire" style={{ cursor: abonnementSmsTarifEnCours ? "default" : "pointer" }}
-            >
-              {abonnementSmsTarifEnCours ? "..." : "Fixer"}
-            </button>
-          </div>
-          <div style={{ fontSize: "12px", color: C.sub }}>
-            Tarif actuel : <b>{fmtFCFA(abonnementSmsConfig.prixMensuel)}</b> pour <b>{abonnementSmsConfig.credits} SMS</b>.
-          </div>
-
-          {abonnementSmsErreur && (
-            <div className="adm-msg adm-msg-erreur" role="alert">
-              {abonnementSmsErreur}
-            </div>
-          )}
-
-          <div className="adm-surtitre adm-surtitre-espace">
-            Membres — coche ceux ayant un contrat signé
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            {membres.filter((m) => m.statut === "actif").map((m) => {
-              const estAbonne = abonnesSmsListe.includes(m.id);
-              const dejaPreleve = smsDejaPreleves.includes(m.id);
-              const enCours = prelevementSmsMembreId === m.id;
-              const toggleEnCours = abonnementToggleMembreId === m.id;
-              return (
-                <div key={m.id} className="adm-encart">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13.5px", fontWeight: 600, cursor: toggleEnCours ? "default" : "pointer", flex: 1 }}>
-                      <input
-                        type="checkbox"
-                        checked={estAbonne}
-                        disabled={toggleEnCours}
-                        onChange={async (e) => {
-                          const coche = e.target.checked;
-                          if (!(await confirmerOp("Changer l'abonnement SMS de ce membre ?"))) return;
-                          setAbonnementToggleMembreId(m.id);
-                          try {
-                            await toggleAbonnementSms(m.id, coche); succesOp();
-                            setAbonnesSmsListe((prev) =>
-                              coche
-                                ? (prev.includes(m.id) ? prev : [...prev, m.id])
-                                : prev.filter((id) => id !== m.id)
-                            );
-                          } catch (err) {
-                            console.error("Erreur de mise à jour de l'abonnement", err);
-                          } finally {
-                            setAbonnementToggleMembreId(null);
-                          }
-                        }}
-                      />
-                      {m.nom}
-                    </label>
-                    {estAbonne && (
-                      dejaPreleve ? (
-                        <Badge bg={C.ok} fg={C.accent2}>Prélevé ce mois</Badge>
-                      ) : !enCours ? (
-                        <button
-                          onClick={() => { setPrelevementSmsMembreId(m.id); setPrelevementSmsMode("espèces"); setPrelevementSmsEpargneId(""); }}
-                          className="adm-btn-ligne"
-                        >
-                          Prélever
-                        </button>
-                      ) : null
-                    )}
-                  </div>
-                  {enCours && (
-                    <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        {["espèces", "déduit banque"].map((mode) => (
-                          <div
-                            key={mode}
-                            onClick={() => setPrelevementSmsMode(mode)}
-                            style={{ flex: 1, textAlign: "center", padding: "6px 4px", borderRadius: "6px", border: `1px solid ${prelevementSmsMode === mode ? C.vifBleu : C.border}`, background: prelevementSmsMode === mode ? `${C.vifBleu}14` : C.surface, fontSize: "12px", fontWeight: 600, color: prelevementSmsMode === mode ? C.vifBleu : C.sub, cursor: "pointer" }}
-                          >
-                            {mode === "espèces" ? "Espèces" : "Déduit banque"}
-                          </div>
-                        ))}
-                      </div>
-                      {prelevementSmsMode === "déduit banque" && (
-                        <select
-                          value={prelevementSmsEpargneId}
-                          onChange={(e) => setPrelevementSmsEpargneId(e.target.value)}
-                          style={{ width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: "6px", border: `1px solid ${C.borderFort}`, background: C.surface, fontSize: "12px", outline: "none" }}
-                        >
-                          <option value="">Sélectionner l'épargne</option>
-                          {epargnes.map((ep) => <option key={ep.id} value={ep.id}>{ep.nom} ({fmtFCFA(ep.solde)})</option>)}
-                        </select>
-                      )}
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        <button
-                          onClick={() => setPrelevementSmsMembreId(null)}
-                          className="adm-btn adm-btn-secondaire" style={{ flex: 1, cursor: "pointer" }}
-                        >
-                          Annuler
-                        </button>
-                        <button
-                          disabled={prelevementSmsEnCours}
-                          onClick={async () => {
-                            if (prelevementSmsMode === "déduit banque" && !prelevementSmsEpargneId) return;
-                            if (!(await confirmerOp("Effectuer ce prélèvement SMS ?"))) return;
-                            setPrelevementSmsEnCours(true);
-                            try {
-                              const moisActuel = new Date().toISOString().slice(0, 7);
-                              await effectuerPrelevementSms(groupId, m.id, moisActuel, abonnementSmsConfig.prixMensuel, abonnementSmsConfig.credits, prelevementSmsMode, prelevementSmsEpargneId || null); succesOp();
-                              setSmsDejaPreleves([...smsDejaPreleves, m.id]);
-                              if (prelevementSmsMode === "déduit banque") await rechargerEpargnes();
-                              const nouveauSolde = await fetchSoldeSms(groupId);
-                              setSmsSolde(nouveauSolde.solde);
-                              const nouvelleCaisse = await fetchCaisseSms(groupId);
-                              setSoldeCaisseSms(nouvelleCaisse);
-                              if (m) {
-                                envoyerSMS({
-                                  message: msgOperation(m.nom, "abonnement SMS mensuel", abonnementSmsConfig.prixMensuel, undefined, prelevementSmsMode === "espèces" ? "Réglé en espèces" : "Déduit de votre épargne"),
-                                  destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
-                                  groupId, libelle: "Abonnement SMS",
-                                });
-                              }
-                              setPrelevementSmsMembreId(null);
-                            } catch (e) {
-                              console.error("Erreur de prélèvement SMS", e);
-                            } finally {
-                              setPrelevementSmsEnCours(false);
-                            }
-                          }}
-                          className="adm-btn adm-btn-action" style={{ flex: 1, cursor: "pointer" }}
-                        >
-                          {prelevementSmsEnCours ? "..." : "Confirmer"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </Modal>
-      )}
 
       {showCreateTontine && (
         <Modal onClose={() => setShowCreateTontine(false)} title="Créer une tontine" icon={<Banknote />} accentColor={C.vifOr}>
@@ -7636,6 +7419,8 @@ function MembreScreen({ groupId, nomGroupe, profileId, nomComplet }) {
   const [logoGroupeUrl, setLogoGroupeUrl] = useState("");
   const [configAbonnementSms, setConfigAbonnementSms] = useState({ prixMensuel: 0, credits: 0 });
   const [monAbonnementSmsActif, setMonAbonnementSmsActif] = useState(false);
+  const [monSoldeSms, setMonSoldeSms] = useState(null); // null : pas de solde SMS (base pas à jour)
+  const [modeSmsGroupe, setModeSmsGroupe] = useState("groupe");
   const [abonnementSmsEnCours, setAbonnementSmsEnCours] = useState(false);
   const [soldeMinimumAssurance, setSoldeMinimumAssurance] = useState(0);
   const fmtFCFA = (n) => `${Math.round(n || 0).toLocaleString("fr-FR")} FCFA`;
@@ -7693,6 +7478,8 @@ function MembreScreen({ groupId, nomGroupe, profileId, nomComplet }) {
         try {
           const actif = await fetchMonAbonnementSms(data.id);
           if (!annule) setMonAbonnementSmsActif(actif);
+          const [solde, modeSms] = await Promise.all([fetchMonSoldeSms(data.id), fetchModeSms(groupId)]);
+          if (!annule) { setMonSoldeSms(solde); setModeSmsGroupe(modeSms || "groupe"); }
         } catch (e5) {
           console.error("Erreur de chargement de l'abonnement SMS", e5);
         }
@@ -7714,7 +7501,7 @@ function MembreScreen({ groupId, nomGroupe, profileId, nomComplet }) {
   const aDesFonds = !!tableauDeBord?.assurance || fondsVisibles.length > 0;
   const aDesPrets = tableauDeBord?.mesPrets?.length > 0;
   const aDesEpargnes = tableauDeBord?.epargnes?.length > 0;
-  const aboSmsActif = configAbonnementSms.prixMensuel > 0 && monAbonnementSmsActif;
+  const aboSmsActif = (configAbonnementSms.prixMensuel > 0 && monAbonnementSmsActif) || (monSoldeSms !== null && (monSoldeSms > 0 || modeSmsGroupe === "membre"));
   const rienAAfficher = tableauDeBord && !tontine && !aDesFonds && !aDesPrets && !aDesEpargnes && !aboSmsActif;
   // Le contenu ne remonte sur le bandeau vert que si le premier élément
   // affiché est une carte (squelette ou carte tontine) : un titre de
@@ -7878,12 +7665,22 @@ function MembreScreen({ groupId, nomGroupe, profileId, nomComplet }) {
                       note="Solde collectif du groupe"
                     />
                   ))}
-                  {aboSmsActif && (
+                  {configAbonnementSms.prixMensuel > 0 && monAbonnementSmsActif && (
                     <LigneInfo
                       icon={<Repeat size={18} />}
                       label="Abonnement SMS"
                       value={`${fmtFCFA(configAbonnementSms.prixMensuel)} / mois`}
                       note="Abonnement actif"
+                    />
+                  )}
+                  {monSoldeSms !== null && (monSoldeSms > 0 || modeSmsGroupe === "membre") && (
+                    <LigneInfo
+                      icon={<Repeat size={18} />}
+                      label="Mes SMS"
+                      value={`${monSoldeSms} SMS`}
+                      note={modeSmsGroupe === "membre"
+                        ? (monSoldeSms > 0 ? "Chaque opération vous coûte 1 SMS. Les SMS non utilisés restent pour le mois suivant." : "Solde épuisé : vous ne recevez plus les SMS d'opérations. Demandez une recharge au Trésorier.")
+                        : "Les SMS non utilisés restent pour le mois suivant."}
                     />
                   )}
                 </div>

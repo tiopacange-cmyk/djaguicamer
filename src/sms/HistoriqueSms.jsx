@@ -183,8 +183,9 @@ export default function HistoriqueSms({ groupId, nomGroupe, smsSolde, membres, p
                   {e.statut === "envoye"
                     ? <Pastille ton="vert">Envoyé</Pastille>
                     : e.statut === "non_envoye" ? <Pastille ton="neutre">Non envoyé</Pastille> : <Pastille ton="rouge">Non parti</Pastille>}
-                  {e.statut !== "envoye" && <div className={`adm-aide${e.statut === "echec" && idsNonRegles.has(e.id) ? " sms-rouge" : ""}`}>{raisonCourte(e)}</div>}
-                  {e.statut === "echec" && !idsNonRegles.has(e.id) && <div className="adm-aide sms-vert">✓ renvoyé depuis</div>}
+                  {e.statut !== "envoye" && <div className={`adm-aide${idsNonRegles.has(e.id) ? " sms-rouge" : ""}`}>{raisonCourte(e)}</div>}
+                  {e.statut !== "envoye" && !idsNonRegles.has(e.id) && <div className="adm-aide sms-vert">✓ renvoyé depuis</div>}
+                  {e.statut === "envoye" && e.payeur && <div className="adm-aide">{e.payeur === "membre" ? "1 SMS de son solde" : "payé par le groupe"}</div>}
                   {e.envoyePar && <div className="adm-aide">par {e.envoyePar}</div>}
                 </td>
                 <td className="d">{action(e)}</td>
