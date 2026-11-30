@@ -145,7 +145,7 @@ export async function fetchAdminsDesGroupes() {
     .select(`
       is_admin, is_president,
       profile:profiles ( email, nom_complet, identifiant ),
-      group:groups ( id, nom )
+      group:groups!group_id ( id, nom )
     `)
     .or("is_admin.eq.true,is_president.eq.true")
     .eq("statut", "actif");

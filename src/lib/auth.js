@@ -72,7 +72,7 @@ export async function getMesGroupes() {
     .from("group_members")
     .select(`
       id, is_admin, is_president, statut, type_membre, poste_id,
-      group:groups ( id, nom, slug )
+      group:groups!group_id ( id, nom, slug )
     `)
     .eq("profile_id", monProfil.id)
     .eq("statut", "actif");

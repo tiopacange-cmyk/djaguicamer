@@ -360,6 +360,9 @@ export default function AppPrototype() {
       setMesGroupes(groupes);
     } catch (e) {
       console.error("Erreur de chargement de session", e);
+      // Affiche la vraie cause sur la page de connexion (au lieu d'un
+      // simple retour silencieux), pour pouvoir la signaler.
+      setRefusLienGroupe(`Connexion impossible : ${e?.message || e}${e?.code ? ` (code ${e.code})` : ""}${e?.details ? ` — ${e.details}` : ""}`);
       setConnecte(false);
     } finally {
       setChargementSession(false);
