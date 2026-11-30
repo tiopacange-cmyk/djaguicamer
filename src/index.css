@@ -2051,3 +2051,16 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .log-verrou-icone { font-size: 40px; margin-bottom: 8px; }
 .log-verrou p { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
 .log-interrupteur.est-actif { border-color: var(--success); color: var(--success); }
+/* ---------- Séances : calendrier et rappels ---------- */
+.cal-grille { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.cal-bloc { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
+.cal-bloc h3 { margin: 0; font-size: 15px; }
+.cal-ligne { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.cal-ligne .bq-champ { flex: 1; min-width: 140px; }
+.cal-court { width: auto; min-width: 110px; }
+.cal-modele textarea { resize: vertical; font: inherit; }
+.cal-activer { padding: 10px 12px; border: 1px solid var(--gold); border-radius: 10px; }
+.cal-suivi { margin: 18px 0; display: flex; flex-direction: column; gap: 10px; }
+.cal-suivi-tete { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.cal-titre { font-size: 16px; margin: 0; }
+.lien-bouton { background: none; border: 0; padding: 0; color: var(--gold-text); text-decoration: underline; cursor: pointer; font: inherit; }

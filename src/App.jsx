@@ -18,6 +18,8 @@ import HistoriqueSms from "./sms/HistoriqueSms";
 import SmsCredits from "./sms/SmsCredits";
 import RenvoyerAcces from "./sms/RenvoyerAcces";
 import JournalActivite from "./journal/JournalActivite";
+import CalendrierSeances from "./seances/CalendrierSeances";
+import RappelsSeances from "./seances/RappelsSeances";
 import { noterJournal, appareilActuel, fetchLogActif, fetchLogsGroupes, definirLog } from "./lib/journal";
 import { ChampDate } from "./ui/ChampDate";
 import BanqueModule from "./banque/BanqueModule";
@@ -2210,6 +2212,9 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
   const [view, setView] = useState("tontine");
   // SMS : onglet, et fenêtre « Renvoyer ses accès » ({ membre, raison })
   const [smsOnglet, setSmsOnglet] = useState("historique");
+  // Séances : fenêtre « Calendrier et rappels », et rechargement du suivi
+  const [showCalendrier, setShowCalendrier] = useState(false);
+  const [versionCalendrier, setVersionCalendrier] = useState(0);
   const [renvoiAcces, setRenvoiAcces] = useState(null);
   const ouvrirEditionMembre = async (m) => {
     setEditMembre(m);
@@ -3384,6 +3389,14 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
               <StatCard label="Caisse des amendes" value={fmtFCFA(soldeCaisseAmendes)} icon={<AlertTriangle size={16} />} />
             </div>
 
+            <RappelsSeances groupId={groupId} seances={seancesList} peutGerer={peut("seances", "valider")} version={versionCalendrier}
+              onCalendrier={() => setShowCalendrier(true)}
+              onChange={async () => { await rechargerSeances(); setVersionCalendrier((v) => v + 1); }} />
+            {showCalendrier && (
+              <CalendrierSeances groupId={groupId} nomGroupe={nomGroupe} membres={membres} onFermer={() => setShowCalendrier(false)}
+                onFait={async () => { setShowCalendrier(false); await rechargerSeances(); setVersionCalendrier((v) => v + 1); }} />
+            )}
+
             {seancesList.length === 0 ? (
               <div style={{ marginTop: "22px", fontSize: "14px", color: C.sub, background: C.sunken, border: `1px solid ${C.border}`, borderRadius: "10px", padding: "16px", textAlign: "center" }}>
                 Aucune séance créée pour l'instant.
@@ -3393,7 +3406,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 <div style={{ marginTop: "22px" }} />
                 <Table cols={["Date", "Lieu", "Ordre du jour", "Statut", ""]} widths="1fr 1.1fr 1.6fr 1fr 1fr"
                   rows={seancesList.map((s) => [
-                    s.date,
+                    `${s.date}${s.heure ? ` · ${s.heure}` : ""}`,
                     s.lieu || "—",
                     <span style={{ color: C.sub, fontSize: 13 }}>{s.ordreDuJour || "—"}</span>,
                     <Badge bg={s.statut === "terminée" ? C.ok : C.orBg} fg={s.statut === "terminée" ? C.accent2 : C.vifOr}>{s.statut}</Badge>,

@@ -19,6 +19,8 @@ export async function fetchSeances(groupId) {
     ordreDuJour: s.ordre_du_jour,
     compteRendu: s.compte_rendu,
     statut: s.statut,
+    heure: s.heure || null,
+    auto: !!s.auto,
   }));
 }
 
