@@ -383,8 +383,8 @@ function NouveauPret({ type, groupId, epargnes, membres, utilisateur, nomGroupe,
         modeRemboursement: modeRemb, nbEcheances: modeRemb === "mensualites" ? Number(nbEch) || 1 : null, avalistes: av, saisiPar: utilisateur, frais: fraisCalc,
         enAttente: aValider,
       });
-      if (!special && !aValider && membre?.telephone) {
-        envoyerSMS({ message: `Bonjour ${membre.nom}, prêt de ${m.toLocaleString("fr-FR")} FCFA accordé le ${versDateFr(dDebut)}. Échéance : ${versDateFr(dFin)}.`, numeros: [membre.telephone], groupId });
+      if (!special && !aValider && membre) {
+        envoyerSMS({ message: `Bonjour ${membre.nom}, prêt de ${m.toLocaleString("fr-FR")} FCFA accordé le ${versDateFr(dDebut)}. Échéance : ${versDateFr(dFin)}.`, destinataires: [{ telephone: membre.telephone, membreId: membre.id }], groupId, libelle: "Prêt accordé" });
       }
     });
     if (res) onFait();
@@ -510,7 +510,7 @@ function FichePret({ pret, groupId, membres, utilisateur, nomGroupe, onFermer, o
       detailSucces: `Prêt spécial décaissé pour ${pret.membre}`,
     }, async () => {
       await validerPretSpecial(groupId, pret, { validePar: president.trim() });
-      if (pret.telephone) envoyerSMS({ message: `Bonjour ${pret.membre}, votre prêt spécial de ${pret.montant.toLocaleString("fr-FR")} FCFA est accordé. Échéance : ${versDateFr(pret.dateFin)}.`, numeros: [pret.telephone], groupId });
+      envoyerSMS({ message: `Bonjour ${pret.membre}, votre prêt spécial de ${pret.montant.toLocaleString("fr-FR")} FCFA est accordé. Échéance : ${versDateFr(pret.dateFin)}.`, destinataires: [{ telephone: pret.telephone, membreId: pret.membreId }], groupId, libelle: "Prêt spécial" });
     });
     if (res) onFait();
   };
@@ -641,7 +641,7 @@ function ReglementPret({ pret, groupId, utilisateur, onFermer, onFait }) {
       detailSucces: reste === 0 ? "Prêt soldé" : `Reste dû : ${fmtF(reste)}`,
     }, async () => {
       const r = await reglerPret(groupId, pret, { date: dISO, sources: choisies, saisiPar: utilisateur });
-      if (pret.telephone) envoyerSMS({ message: `Bonjour ${pret.membre}, remboursement reçu : ${total.toLocaleString("fr-FR")} FCFA. ${r.resteDu === 0 ? "Prêt soldé." : `Reste dû : ${r.resteDu.toLocaleString("fr-FR")} FCFA.`}`, numeros: [pret.telephone], groupId });
+      envoyerSMS({ message: `Bonjour ${pret.membre}, remboursement reçu : ${total.toLocaleString("fr-FR")} FCFA. ${r.resteDu === 0 ? "Prêt soldé." : `Reste dû : ${r.resteDu.toLocaleString("fr-FR")} FCFA.`}`, destinataires: [{ telephone: pret.telephone, membreId: pret.membreId }], groupId, libelle: "Remboursement prêt" });
       return r;
     });
     if (res) onFait();

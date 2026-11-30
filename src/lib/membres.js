@@ -155,9 +155,10 @@ export async function fetchMonCompteMembre(groupId, profileId) {
   };
 }
 
-export async function reinitialiserMotDePasseMembre(email) {
-  const nombre = Math.floor(1000 + Math.random() * 9000);
-  const motDePasseTemp = `Tontine-${nombre}`;
+export { genererMotDePasseTemp };
+
+export async function reinitialiserMotDePasseMembre(email, motDePasseChoisi) {
+  const motDePasseTemp = motDePasseChoisi || genererMotDePasseTemp();
 
   const { error } = await supabase.rpc("reset_password_admin_groupe", {
     p_email: email,

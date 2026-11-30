@@ -67,8 +67,8 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
     if (!res) return;
     if (sms) {
       for (const m of calcul.membres) {
-        if (!m.telephone || m.total <= 0) continue;
-        envoyerSMS({ message: `Bonjour ${m.nom}, clôture ${epargne.nom} du ${versDateFr(calcul.dateCloture)} : épargne ${m.capital.toLocaleString("fr-FR")} + intérêts ${m.interets.toLocaleString("fr-FR")} = ${m.total.toLocaleString("fr-FR")} FCFA (${decisions[m.membreId] === "reconduire" ? "reconduit" : "à récupérer"}).`, numeros: [m.telephone], groupId });
+        if (m.total <= 0) continue;
+        envoyerSMS({ message: `Bonjour ${m.nom}, clôture ${epargne.nom} du ${versDateFr(calcul.dateCloture)} : épargne ${m.capital.toLocaleString("fr-FR")} + intérêts ${m.interets.toLocaleString("fr-FR")} = ${m.total.toLocaleString("fr-FR")} FCFA (${decisions[m.membreId] === "reconduire" ? "reconduit" : "à récupérer"}).`, destinataires: [{ telephone: m.telephone, membreId: m.membreId }], groupId, libelle: "Clôture d'épargne" });
       }
     }
     setFini(res);

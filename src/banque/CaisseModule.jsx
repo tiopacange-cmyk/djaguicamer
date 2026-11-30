@@ -247,7 +247,7 @@ function SeanceCaisse({ seance, groupId, nomGroupe, membres, utilisateur, gardee
       }, gardiensOk, versDateISO(rapporterLe));
       for (const g of gardiensOk) {
         const m = membres.find((x) => x.id === g.membreId);
-        if (m?.telephone) envoyerSMS({ message: `Bonjour ${m.nom}, ${nomGroupe} vous confie ${nombre(g.montant).toLocaleString("fr-FR")} FCFA (séance du ${versDateFr(seance.date)}). À rapporter${rapporterLe ? ` le ${rapporterLe}` : " à la prochaine séance"}, sans intérêt.`, numeros: [m.telephone], groupId });
+        if (m) envoyerSMS({ message: `Bonjour ${m.nom}, ${nomGroupe} vous confie ${nombre(g.montant).toLocaleString("fr-FR")} FCFA (séance du ${versDateFr(seance.date)}). À rapporter${rapporterLe ? ` le ${rapporterLe}` : " à la prochaine séance"}, sans intérêt.`, destinataires: [{ telephone: m.telephone, membreId: m.id }], groupId, libelle: "Somme gardée" });
       }
     });
     if (res) onMaj();

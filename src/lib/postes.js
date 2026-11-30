@@ -34,6 +34,7 @@ export const MODULES = [
   { cle: "membres", libelle: "Membres", aide: "Saisir = inviter, modifier · Valider = supprimer, mots de passe", vue: "membres" },
   { cle: "sms", libelle: "SMS et rappels", aide: "", vue: "sms" },
   { cle: "postes", libelle: "Postes et droits", aide: "Valider = attribuer les postes et changer les droits", vue: "postes" },
+  { cle: "sms_renvoi", libelle: "Renvoyer les SMS d'opérations", aide: "Saisir ou plus = renvoyer un SMS depuis l'historique des envois", vue: null },
 ];
 
 const d = (s) => {
@@ -41,15 +42,15 @@ const d = (s) => {
   return Object.fromEntries(MODULES.map((m, i) => [m.cle, { v: "valider", s: "saisir", l: "lire", "-": "aucun" }[s[i]]]));
 };
 // Ordre des lettres = ordre de MODULES :
-//                                         séa ton ban cré cai lec ass fon dép dpt bil ann clô mem sms pos
+//                                         séa ton ban cré cai lec ass fon dép dpt bil ann clô mem sms pos renvoi SMS
 export const POSTES_PROPOSES = [
-  { modele: "president", nom: "Président", ordre: 1, droits: d("vvvvvvvvvvvvvvvv") },
-  { modele: "vice_president", nom: "Vice-président", ordre: 2, droits: d("vvvvvvvvvvv--sv-") },
-  { modele: "secretaire", nom: "Secrétaire général", ordre: 3, droits: d("vll-lssll-l--ss-") },
-  { modele: "tresorier", nom: "Trésorier", ordre: 4, droits: d("lsssslsssslssls-") },
-  { modele: "comptable", nom: "Comptable", ordre: 5, droits: d("llllllllslvslll-") },
-  { modele: "commissaire", nom: "Commissaire aux comptes", ordre: 6, droits: d("lllllsllllvvvll-") },
-  { modele: "censeur", nom: "Censeur", ordre: 7, droits: d("sl--------l-----") },
+  { modele: "president", nom: "Président", ordre: 1, droits: d("vvvvvvvvvvvvvvvvv") },
+  { modele: "vice_president", nom: "Vice-président", ordre: 2, droits: d("vvvvvvvvvvv--sv--") },
+  { modele: "secretaire", nom: "Secrétaire général", ordre: 3, droits: d("vll-lssll-l--ss--") },
+  { modele: "tresorier", nom: "Trésorier", ordre: 4, droits: d("lsssslsssslssls--") },
+  { modele: "comptable", nom: "Comptable", ordre: 5, droits: d("llllllllslvslll--") },
+  { modele: "commissaire", nom: "Commissaire aux comptes", ordre: 6, droits: d("lllllsllllvvvll-v") },
+  { modele: "censeur", nom: "Censeur", ordre: 7, droits: d("sl--------l------") },
 ];
 
 export const niveauDe = (droits, module) => RANG[droits?.[module] || "aucun"] || 0;

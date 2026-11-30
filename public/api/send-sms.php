@@ -87,16 +87,30 @@ if (!is_string($groupId) || !preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
     repondre(400, ['error' => 'Groupe manquant pour l\'envoi du SMS.']);
 }
 
+// Historique (facultatif) : catégorie, type, membre de chaque numéro.
+$journal = is_array($payload['journal'] ?? null) ? $payload['journal'] : null;
+$categorie = is_string($journal['categorie'] ?? null) ? $journal['categorie'] : 'operation';
+$libelle = is_string($journal['libelle'] ?? null) ? mb_substr($journal['libelle'], 0, 80) : '';
+$messageJournal = is_string($journal['message'] ?? null) && $journal['message'] !== '' ? $journal['message'] : $message;
+$renvoiDe = is_string($journal['renvoiDe'] ?? null) ? $journal['renvoiDe'] : null;
+$membreDuNumero = []; // numéro saisi -> id du membre
+foreach (($journal['destinataires'] ?? []) as $d) {
+    if (is_array($d) && isset($d['telephone'])) $membreDuNumero[(string) $d['telephone']] = is_string($d['membreId'] ?? null) ? $d['membreId'] : null;
+}
+
+// Cameroun : 237 + 9 chiffres. Les autres numéros sont écartés (et notés).
 $msisdnNormalises = [];
+$saisiDuNumero = []; // numéro normalisé -> numéro saisi
+$invalides = [];
 foreach ($msisdn as $n) {
     $chiffres = preg_replace('/\D/', '', (string) $n);
     if ($chiffres === '') continue;
-    $msisdnNormalises[] = strpos($chiffres, '237') === 0 ? $chiffres : '237' . ltrim($chiffres, '0');
+    $normal = strpos($chiffres, '237') === 0 ? $chiffres : '237' . ltrim($chiffres, '0');
+    if (!preg_match('/^237\d{9}$/', $normal)) { $invalides[] = (string) $n; continue; }
+    $msisdnNormalises[] = $normal;
+    $saisiDuNumero[$normal] = (string) $n;
 }
 $msisdnNormalises = array_values(array_unique($msisdnNormalises));
-if (count($msisdnNormalises) === 0) {
-    repondre(400, ['error' => 'Aucun numéro de téléphone valide.']);
-}
 if (count($msisdnNormalises) > 500) {
     repondre(400, ['error' => 'Trop de destinataires (500 au plus par envoi).']);
 }
@@ -110,6 +124,34 @@ function rpcSupabase($supabaseUrl, $supabaseAnon, $jeton, $fonction, $params) {
     ], json_encode($params));
 }
 
+// Note les SMS dans l'historique (table sms_envois). N'interrompt jamais l'envoi.
+function journaliser($numeros, $statut, $raison = null) {
+    global $supabaseUrl, $supabaseAnon, $m, $groupId, $membreDuNumero, $saisiDuNumero, $categorie, $libelle, $messageJournal, $renvoiDe;
+    if (count($numeros) === 0) return false;
+    $lignes = [];
+    foreach ($numeros as $n) {
+        $saisi = $saisiDuNumero[$n] ?? $n;
+        $lignes[] = [
+            'membre_id' => $membreDuNumero[$saisi] ?? null, 'telephone' => $saisi, 'categorie' => $categorie,
+            'libelle' => $libelle, 'message' => $messageJournal, 'statut' => $statut, 'raison' => $raison, 'renvoi_de' => $renvoiDe,
+        ];
+    }
+    [$st, $rep, ] = rpcSupabase($supabaseUrl, $supabaseAnon, $m[1], 'djangui_sms_journaliser', ['gid' => $groupId, 'lignes' => $lignes]);
+    if ($st < 200 || $st >= 300) { error_log('Historique SMS impossible : ' . $rep); return false; }
+    return true;
+}
+
+// Répond en notant le résultat pour les numéros donnés.
+function echouer($code, $raison, $numeros, $extra = []) {
+    $note = journaliser($numeros, 'echec', $raison);
+    repondre($code, array_merge(['error' => $raison, 'journalise' => $note], $extra));
+}
+
+$journalInvalides = journaliser($invalides, 'echec', 'Numéro invalide : corriger le numéro du membre');
+if (count($msisdnNormalises) === 0) {
+    repondre(400, ['error' => count($invalides) ? 'Numéro invalide : corriger le numéro du membre.' : 'Aucun numéro de téléphone valide.', 'journalise' => $journalInvalides || count($invalides) === 0]);
+}
+
 // La base vérifie : administrateur de CE groupe (ou super admin), et
 // crédit SMS suffisant. Elle renvoie le nom d'expéditeur du groupe :
 // le navigateur ne peut plus choisir l'expéditeur.
@@ -117,11 +159,11 @@ function rpcSupabase($supabaseUrl, $supabaseAnon, $jeton, $fonction, $params) {
 $auto = json_decode((string) $reponseAuto, true);
 if ($statutAuto !== 200 || !is_array($auto)) {
     $raison = is_array($auto) && isset($auto['message']) ? $auto['message'] : 'Envoi de SMS refusé.';
-    repondre(403, ['error' => $raison]);
+    echouer(403, $raison, $msisdnNormalises);
 }
 $senderId = ($auto['sender_id'] ?? '') ?: $senderIdDefaut;
 
-[$statut, $reponse, $erreur] = appelHttp('https://sms.lmtgroup.com/api/v1/pushes', [
+[$statut, $reponse, $erreur] = appelHttp(($config['LMT_URL'] ?? '') ?: 'https://sms.lmtgroup.com/api/v1/pushes', [
     'Content-Type: application/json',
     'X-Api-Key: ' . $apiKey,
     'X-Secret: ' . $apiSecret,
@@ -135,14 +177,14 @@ $senderId = ($auto['sender_id'] ?? '') ?: $senderIdDefaut;
 
 if ($reponse === false) {
     error_log('Erreur d\'envoi SMS : ' . $erreur);
-    repondre(500, ['error' => 'Erreur réseau lors de l\'envoi du SMS.']);
+    echouer(500, 'Erreur réseau lors de l\'envoi du SMS (serveur SMS injoignable).', $msisdnNormalises);
 }
 
 $data = json_decode($reponse, true);
 if (!is_array($data)) $data = [];
 
 if ($statut !== 201) {
-    repondre($statut ?: 502, ['error' => $data['message'] ?? 'Erreur lors de l\'envoi du SMS.', 'details' => $data]);
+    echouer($statut ?: 502, 'Refusé par l\'opérateur SMS : ' . ($data['message'] ?? 'erreur inconnue') . '.', $msisdnNormalises, ['details' => $data]);
 }
 
 // Décompte du crédit SMS par la base, après un envoi réussi.
@@ -151,4 +193,5 @@ if ($statutDecompte < 200 || $statutDecompte >= 300) {
     error_log('Décompte SMS impossible pour ' . $groupId . ' : ' . $reponseDecompte);
 }
 
-repondre(200, array_merge(['success' => true], $data));
+$journalOk = journaliser($msisdnNormalises, 'envoye');
+repondre(200, array_merge(['success' => true], $data, ['journalise' => $journalOk, 'invalides' => $invalides]));

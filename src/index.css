@@ -2019,3 +2019,19 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .sidebar-badge { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.12); }
 .sidebar-badge.est-alerte { background: #D62828; color: #fff; }
 .carte-auth-aide { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+
+/* ---------- SMS : historique des envois ---------- */
+.sms-historique { display: flex; flex-direction: column; gap: 16px; }
+.sms-rouge { color: var(--danger); }
+.sms-or { color: var(--gold-text); }
+.sms-bandeau { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-radius: 12px; color: var(--gold-text); background: color-mix(in srgb, var(--gold) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); font-size: 14px; }
+.sms-filtres { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sms-mois { width: auto; min-width: 170px; }
+.sms-recherche { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 220px; color: var(--muted); }
+.sms-recherche .adm-input { flex: 1; }
+.sms-table .sms-message { font-size: 13px; color: var(--muted); max-width: 360px; white-space: normal; }
+.sms-apercu { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 14px; white-space: pre-wrap; margin: 10px 0; }
+.bq-actions-fenetre { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.sms-onglets { margin-bottom: 18px; }
+@media (max-width: 640px) { .sms-recherche { margin-left: 0; width: 100%; } }
+.sms-vert { color: var(--success, #2e7d32); }

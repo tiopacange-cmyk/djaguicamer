@@ -13,6 +13,9 @@ import { fetchRapportJournalier, fetchRapportMensuel, fetchBilanAnnuel } from ".
 import { fetchSeances, creerSeance, enregistrerCompteRendu, supprimerSeance, fetchPresences, enregistrerPresences, fetchTauxPresence, fetchTypesAmendesSeance, creerTypeAmendeSeance, modifierTypeAmendeSeance, supprimerTypeAmendeSeance, fetchAmendesSeance, appliquerAmendeSeance, fetchCaisseAmendes, payerAmendeSeance } from "./lib/seances";
 import { fetchCaisseRafraichissement, fetchRafraichissements, creerRafraichissement, fetchTypesDepenses, creerTypeDepense, supprimerTypeDepense, fetchDepenses, creerDepense, libelleSourceDepense } from "./lib/depenses";
 import { envoyerSMS } from "./lib/sms";
+import { msgBienvenue } from "./sms/messages";
+import HistoriqueSms from "./sms/HistoriqueSms";
+import RenvoyerAcces from "./sms/RenvoyerAcces";
 import { ChampDate } from "./ui/ChampDate";
 import BanqueModule from "./banque/BanqueModule";
 import CaisseModule from "./banque/CaisseModule";
@@ -66,24 +69,6 @@ import {
 // [montant]. Solde : [solde]." — le solde et les détails sont
 // facultatifs, certaines opérations (amende, prêt...) n'ont pas
 // de solde personnel à afficher.
-// SMS de bienvenue envoyé à la création d'un membre : toujours UN seul SMS
-// (160 caractères maximum). On prend la version la plus complète qui tient.
-// Sans ê/â/ç/’ : ces caractères font passer le SMS de 160 à 70 caractères.
-function msgBienvenue({ groupe, nom, slug, identifiant, motDePasse }) {
-  const lien = `djangui.3tsolutioncm.com${slug ? "/" + slug : ""}`;
-  const prenom = (nom || "").trim().split(/\s+/)[0] || "";
-  const sig = "\nby 3TSOLUTION";
-  const versions = [
-    `Bienvenue chez ${groupe}, ${nom} ! Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse}${sig}`,
-    `Bienvenue chez ${groupe}, ${prenom} ! Connexion : ${lien} Identifiant : ${identifiant} Mot de passe provisoire : ${motDePasse}${sig}`,
-    `Bienvenue chez ${groupe}, ${prenom} ! ${lien} Identifiant : ${identifiant} Mot de passe : ${motDePasse}${sig}`,
-    `${groupe} : bienvenue ${prenom} ! ${lien} Id : ${identifiant} Mdp : ${motDePasse}${sig}`,
-    `Bienvenue ${prenom} ! ${lien} Id : ${identifiant} Mdp : ${motDePasse}${sig}`,
-    `${lien} Id : ${identifiant} Mdp : ${motDePasse}`,
-  ];
-  return versions.find((v) => v.length <= 160) || versions[versions.length - 1].slice(0, 160);
-}
-
 function msgOperation(nom, operation, montant, solde, details) {
   const fmt = (n) => `${Math.round(n || 0).toLocaleString("fr-FR")} FCFA`;
   let msg = `Bonjour ${nom}, opération réussie : ${operation} de ${fmt(montant)}.`;
@@ -2178,6 +2163,26 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
     return `${a.padStart(4, "0")}-${m.padStart(2, "0")}-${j.padStart(2, "0")}`;
   };
   const [view, setView] = useState("tontine");
+  // SMS : onglet, et fenêtre « Renvoyer ses accès » ({ membre, raison })
+  const [smsOnglet, setSmsOnglet] = useState("historique");
+  const [renvoiAcces, setRenvoiAcces] = useState(null);
+  const ouvrirEditionMembre = async (m) => {
+    setEditMembre(m);
+    setEditNom(m.nom);
+    setEditPoste(m.posteId || "");
+    setEditEmail(m.email || "");
+    setEditTelephone(m.telephone || "");
+    setEditError("");
+    setEditSuccess(false);
+    setEditDocuments({});
+    setShowEditMembre(true);
+    try {
+      const docs = await fetchDocumentsMembre(m.id);
+      setEditDocuments(docs);
+    } catch (e) {
+      console.error("Erreur de chargement des documents", e);
+    }
+  };
 
   // ---------- Postes du bureau et droits ----------
   const [postesBureau, setPostesBureau] = useState([]);
@@ -2191,6 +2196,9 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
   }, [groupId]);
   const [adminsGroupe, setAdminsGroupe] = useState(null); // { administrateurId, suppleantId }
   const droits = useMemo(() => droitsEffectifs(monMembre, postesBureau, adminsGroupe), [monMembre, postesBureau, adminsGroupe]);
+  // Renvoyer les accès (nouveau mot de passe + SMS) : le Président, et
+  // l'administrateur / son suppléant.
+  const peutRenvoyerAcces = !!monMembre && (monMembre.is_president || [adminsGroupe?.administrateurId, adminsGroupe?.suppleantId].includes(monMembre.id));
   const posteActuel = postesBureau.find((p) => p.id === monMembre?.poste_id) || null;
   const peut = (module, niveau = "lire") => peutDroit(droits, module, niveau);
   const MODULE_DE_VUE = { seances: "seances", tontine: "tontine", banque: "banque", caisse: "caisse", lectures: "lectures", assurance: "assurance", fonds: "fonds", depenses: "depenses", depots: "depots", bilan: "bilan", sms: "sms", membres: "membres", postes: "postes" };
@@ -3070,11 +3078,11 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                     onClick={async () => {
                       setRappelEnCours(true);
                       try {
-                        const actifs = membres.filter((m) => m.statut === "actif" && m.telephone);
+                        const tous = membres.filter((m) => m.statut === "actif");
+                        const actifs = tous.filter((m) => m.telephone);
                         const message = `Rappel : séance de tontine "${tontineActive.nom}" (Tour ${tourEnCours.numero}) prochainement. Merci de préparer votre cotisation.`;
-                        const numeros = actifs.map((m) => m.telephone);
-                        await envoyerSMS({ message, numeros, groupId });
-                        setRappelMessage(`Rappel envoyé à ${actifs.length} membre(s).`);
+                        const envoi = await envoyerSMS({ message, destinataires: tous.map((m) => ({ telephone: m.telephone, membreId: m.id })), groupId, categorie: "rappel", libelle: "Rappel de séance" });
+                        setRappelMessage(envoi?.success ? `Rappel envoyé à ${actifs.length} membre(s).` : `Rappel non parti${envoi?.error ? ` : ${envoi.error}` : ""}. Voir SMS › Historique des envois.`);
                       } catch (e) {
                         console.error("Erreur d'envoi du rappel", e);
                       } finally {
@@ -3467,9 +3475,24 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
         {view === "sms" && (
           <>
             <h1 className="adm-titre">SMS</h1>
-            <p style={{ fontSize: "14px", color: C.sub, margin: "6px 0 22px" }}>
-              Crédits SMS, caisse collectée, et abonnement mensuel optionnel des membres.
+            <p style={{ fontSize: "14px", color: C.sub, margin: "6px 0 16px" }}>
+              Historique des envois, crédits SMS, caisse collectée, et abonnement mensuel optionnel des membres.
             </p>
+            <div className="bq-onglets sms-onglets" role="tablist">
+              {[{ k: "historique", l: "Historique des envois" }, { k: "credits", l: "Crédits et abonnement" }].map((o) => (
+                <button key={o.k} type="button" role="tab" aria-selected={smsOnglet === o.k} className={`bq-onglet${smsOnglet === o.k ? " est-actif" : ""}`} onClick={() => setSmsOnglet(o.k)}>{o.l}</button>
+              ))}
+            </div>
+
+            {smsOnglet === "historique" && (
+              <HistoriqueSms groupId={groupId} nomGroupe={nomGroupe} smsSolde={smsSolde} membres={membres}
+                peutRenvoyer={peut("sms_renvoi", "saisir")} peutRenvoyerAcces={peutRenvoyerAcces}
+                onRenvoyerAcces={(m) => setRenvoiAcces({ membre: m })}
+                onCorrigerNumero={peut("membres", "saisir") ? ouvrirEditionMembre : null}
+                onSoldeChange={() => fetchSoldeSms(groupId).then((x) => setSmsSolde(x.solde)).catch(() => {})} />
+            )}
+
+            {smsOnglet === "credits" && (<>
 
             <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", marginBottom: "22px" }}>
               <StatCard label="Crédits SMS restants" value={`${smsSolde} SMS`} icon={<Repeat size={16} />} />
@@ -3504,6 +3527,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
             >
               <Repeat size={15} /> Gérer l'abonnement SMS
             </button>
+            </>)}
           </>
         )}
 
@@ -3969,23 +3993,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                     Historique
                   </button>
                   <button
-                    onClick={async () => {
-                      setEditMembre(m);
-                      setEditNom(m.nom);
-                      setEditPoste(m.posteId || "");
-                      setEditEmail(m.email || "");
-                      setEditTelephone(m.telephone || "");
-                      setEditError("");
-                      setEditSuccess(false);
-                      setEditDocuments({});
-                      setShowEditMembre(true);
-                      try {
-                        const docs = await fetchDocumentsMembre(m.id);
-                        setEditDocuments(docs);
-                      } catch (e) {
-                        console.error("Erreur de chargement des documents", e);
-                      }
-                    }}
+                    onClick={() => ouvrirEditionMembre(m)}
                     className="adm-btn-ligne"
                   >
                     Modifier
@@ -4066,12 +4074,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 // Notifie chaque membre par SMS de sa cotisation enregistrée
                 cotisations.forEach((c) => {
                   const membre = membres.find((m) => m.id === c.membreId);
-                  if (membre?.telephone) {
+                  if (membre) {
                     envoyerSMS({
                       message: msgOperation(membre.nom, "cotisation tontine", c.montant),
-                      numeros: [membre.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                      groupId, libelle: "Cotisation tontine",
+                    });
                   }
                 });
 
@@ -4332,21 +4340,21 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
 
                 const membresActifs = membres.filter((m) => m.statut === "actif");
                 const beneficiaire = membresActifs.find((m) => m.id === evenementBeneficiaire);
-                if (beneficiaire?.telephone) {
+                if (beneficiaire) {
                   envoyerSMS({
                     message: msgOperation(beneficiaire.nom, "aide assurance", montantBrut, undefined, "Décaissement à venir prochainement"),
-                    numeros: [beneficiaire.telephone],
-                    groupId,
-                    });
+                    destinataires: [{ telephone: beneficiaire.telephone, membreId: beneficiaire.membreId || beneficiaire.id }],
+                    groupId, libelle: "Aide assurance",
+                  });
                 }
                 membresActifs
-                  .filter((m) => m.id !== evenementBeneficiaire && m.telephone)
+                  .filter((m) => m.id !== evenementBeneficiaire)
                   .forEach((m) => {
                     envoyerSMS({
                       message: msgOperation(m.nom, "prélèvement assurance (aide d'un membre)", part, soldesApres?.[m.id]),
-                      numeros: [m.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: m.telephone, membreId: m.id }],
+                      groupId, libelle: "Prélèvement assurance",
+                    });
                   });
 
                 setEvenementError("");
@@ -4424,12 +4432,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
 
                 cotisations.forEach((c) => {
                   const membre = membres.find((m) => m.id === c.membreId);
-                  if (membre?.telephone) {
+                  if (membre) {
                     envoyerSMS({
                       message: msgOperation(membre.nom, "cotisation assurance", c.montant, soldesApres?.[c.membreId]),
-                      numeros: [membre.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                      groupId, libelle: "Cotisation assurance",
+                    });
                   }
                 });
 
@@ -4535,13 +4543,13 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                     try {
                       await cloturerEpargne(showCloture.id, groupId, clotureApercu.membres, clotureDecisions, clotureNouveauNom.trim()); succesOp();
                       clotureApercu.membres.forEach((m) => {
-                        if (m.telephone) {
+                        if (m) {
                           const decision = clotureDecisions[m.membreId];
                           envoyerSMS({
                             message: `Bonjour ${m.nom}, votre cycle "${clotureApercu.epargneNom}" est clôturé. Capital ${fmtFCFA(m.capital)} + intérêt ${fmtFCFA(m.interet)} = ${fmtFCFA(m.total)}, ${decision === "recuperer" ? "à récupérer" : "reconduit pour le cycle suivant"}.`,
-                            numeros: [m.telephone],
-                            groupId,
-                            });
+                            destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
+                            groupId, libelle: "Clôture d'épargne",
+                          });
                         }
                       });
                       await rechargerEpargnes();
@@ -4709,12 +4717,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 const epargneNom = epargnes.find((ep) => ep.id === cotisationEpargneId)?.nom || "épargne";
                 cotisations.forEach((c) => {
                   const membre = membres.find((m) => m.id === c.membreId);
-                  if (membre?.telephone) {
+                  if (membre) {
                     envoyerSMS({
                       message: msgOperation(membre.nom, `versement "${epargneNom}"`, c.montant, resultatCotisation?.soldeFinal),
-                      numeros: [membre.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                      groupId, libelle: "Versement épargne",
+                    });
                   }
                 });
 
@@ -4860,12 +4868,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 await rechargerHistoriqueBanque();
 
                 const emprunteur = membres.find((m) => m.id === creditMembreId);
-                if (emprunteur?.telephone) {
+                if (emprunteur) {
                   envoyerSMS({
                     message: msgOperation(emprunteur.nom, "crédit", montantNum, undefined, `Échéance : ${creditFin}`),
-                    numeros: [emprunteur.telephone],
-                    groupId,
-                    });
+                    destinataires: [{ telephone: emprunteur.telephone, membreId: emprunteur.membreId || emprunteur.id }],
+                    groupId, libelle: "Crédit",
+                  });
                 }
 
                 setCreditError("");
@@ -5398,10 +5406,13 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 if (!inviteSmsBienvenue) setInviteSmsStatut(null);
                 else if (!telephone) setInviteSmsStatut({ ok: false, texte: "SMS de bienvenue non envoyé : aucun numéro de téléphone. Transmets l'identifiant et le mot de passe au membre." });
                 else {
+                  const infosBienvenue = { groupe: nomGroupe || "votre groupe", nom: inviteNom.trim(), slug: slugGroupe, identifiant: resultat.identifiant };
                   const envoi = await envoyerSMS({
-                    message: msgBienvenue({ groupe: nomGroupe || "votre groupe", nom: inviteNom.trim(), slug: slugGroupe, identifiant: resultat.identifiant, motDePasse: resultat.motDePasseTemp }),
-                    numeros: [telephone],
-                    groupId,
+                    message: msgBienvenue({ ...infosBienvenue, motDePasse: resultat.motDePasseTemp }),
+                    // Dans l'historique, le mot de passe est masqué.
+                    messageJournal: msgBienvenue({ ...infosBienvenue, motDePasse: resultat.motDePasseTemp }).replace(resultat.motDePasseTemp, "••••"),
+                    destinataires: [{ telephone, membreId: resultat.membre?.id }],
+                    groupId, categorie: "bienvenue", libelle: "Bienvenue",
                   });
                   smsOk = !!envoi?.success;
                   setInviteSmsStatut(smsOk
@@ -5592,12 +5603,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 for (const m of aVerser) {
                   const montant = parseInt(cotisationFondsMontants[m.id].replace(/[^\d]/g, ""), 10);
                   const nouveauSolde = await enregistrerVersementFonds(m.id, cotisationFondsTypeId, montant, dateISO, groupId); succesOp();
-                  if (m.telephone) {
+                  if (m) {
                     envoyerSMS({
                       message: msgOperation(m.nom, `versement "${typeChoisi?.nom}"`, montant, nouveauSolde),
-                      numeros: [m.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
+                      groupId, libelle: "Versement fonds",
+                    });
                   }
                 }
                 await rechargerFonds();
@@ -5786,9 +5797,16 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 await rechargerMembres();
                 setEditError("");
                 setEditSuccess(true);
+                // Nouveau numéro : proposer de renvoyer ses accès (Président).
+                const nouveauTel = editTelephone.trim();
+                const telChange = nouveauTel && nouveauTel !== (editMembre.telephone || "");
+                const apres = { ...editMembre, nom: editNom.trim(), telephone: nouveauTel };
                 setTimeout(() => {
                   setShowEditMembre(false);
                   setEditSuccess(false);
+                  if (telChange && peutRenvoyerAcces && editMembre.identifiant) {
+                    setRenvoiAcces({ membre: apres, raison: `Le numéro de ${apres.nom} a changé. Voulez-vous lui renvoyer ses accès à ce nouveau numéro ?` });
+                  }
                 }, 1200);
               } catch (e) {
                 console.error("Erreur de modification du membre", e);
@@ -5799,7 +5817,19 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
           >
             Enregistrer les modifications
           </button>
+          {peutRenvoyerAcces && editMembre.identifiant && (
+            <button type="button" className="adm-btn adm-btn-action" style={{ marginTop: 10 }}
+              onClick={() => { setShowEditMembre(false); setRenvoiAcces({ membre: { ...editMembre, telephone: editTelephone.trim() || editMembre.telephone } }); }}>
+              <KeyRound size={15} /> Renvoyer ses accès par SMS
+            </button>
+          )}
         </Modal>
+      )}
+
+      {renvoiAcces && (
+        <RenvoyerAcces membre={renvoiAcces.membre} raison={renvoiAcces.raison} groupId={groupId} nomGroupe={nomGroupe} slugGroupe={slugGroupe}
+          onFermer={() => setRenvoiAcces(null)}
+          onFait={() => fetchSoldeSms(groupId).then((x) => setSmsSolde(x.solde)).catch(() => {})} />
       )}
 
       {showResetMembre && (
@@ -6329,12 +6359,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 await appliquerAmendeTontine(showAmende.tourId, showAmende.membreId, { montant: montantNum, motif: amendeMotif.trim() }); succesOp();
 
                 const membre = membres.find((m) => m.id === showAmende.membreId);
-                if (membre?.telephone) {
+                if (membre) {
                   envoyerSMS({
                     message: msgOperation(membre.nom, "amende de retard", montantNum, undefined, amendeMotif.trim() ? `Motif : ${amendeMotif.trim()}` : undefined),
-                    numeros: [membre.telephone],
-                    groupId,
-                    });
+                    destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                    groupId, libelle: "Amende de retard",
+                  });
                 }
 
                 setAmendeMontant(""); setAmendeMotif(""); setAmendeError("");
@@ -6437,12 +6467,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 await rechargerTontine();
 
                 const beneficiaire = membres.find((m) => m.id === showPayout.beneficiaireId);
-                if (beneficiaire?.telephone) {
+                if (beneficiaire) {
                   envoyerSMS({
                     message: `Félicitations ${beneficiaire.nom} ! Votre cagnotte tontine du tour ${showPayout.tour} (${showPayout.montant}) vous a été versée.`,
-                    numeros: [beneficiaire.telephone],
-                    groupId,
-                    });
+                    destinataires: [{ telephone: beneficiaire.telephone, membreId: beneficiaire.membreId || beneficiaire.id }],
+                    groupId, libelle: "Cagnotte tontine",
+                  });
                 }
 
                 setShowPayout(null);
@@ -6580,12 +6610,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                     try {
                       await redistribuerCommission(tontineActive.id, redistributionApercu.membres); succesOp();
                       redistributionApercu.membres.forEach((m) => {
-                        if (m.telephone && m.part > 0) {
+                        if (m && m.part > 0) {
                           envoyerSMS({
                             message: `Bonjour ${m.nom}, votre part de la commission d'enchères "${tontineActive.nom}" est de ${fmtFCFA(m.part)} (${m.nbCotisations} tour(s) cotisé(s)).`,
-                            numeros: [m.telephone],
-                            groupId,
-                            });
+                            destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
+                            groupId, libelle: "Commission enchères",
+                          });
                         }
                       });
                       setRedistributionSuccess(true);
@@ -6835,12 +6865,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                                 setAmendesSeanceList(amendes);
                                 await rechargerSeances();
                                 if (paiementMode === "déduit banque") await rechargerEpargnes();
-                                if (membre?.telephone) {
+                                if (membre) {
                                   envoyerSMS({
                                     message: msgOperation(membre.nom, "paiement d'amende", a.montant, undefined, paiementMode === "espèces" ? "Réglé en espèces" : "Déduit de votre épargne"),
-                                    numeros: [membre.telephone],
-                                    groupId,
-                                    });
+                                    destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                                    groupId, libelle: "Paiement d'amende",
+                                  });
                                 }
                                 setPaiementAmendeId(null);
                               } catch (e) {
@@ -6900,12 +6930,12 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                   const amendes = await fetchAmendesSeance(showDetailSeance.id);
                   setAmendesSeanceList(amendes);
                   const membre = membres.find((m) => m.id === amendeSeanceMembreId);
-                  if (membre?.telephone) {
+                  if (membre) {
                     envoyerSMS({
                       message: msgOperation(membre.nom, "amende de séance", montant, undefined, typesAmendesSeance.find((t) => t.id === amendeSeanceTypeId)?.nom),
-                      numeros: [membre.telephone],
-                      groupId,
-                      });
+                      destinataires: [{ telephone: membre.telephone, membreId: membre.membreId || membre.id }],
+                      groupId, libelle: "Amende de séance",
+                    });
                   }
                   setAmendeSeanceMembreId(""); setAmendeSeanceTypeId(""); setAmendeSeanceMontant("");
                 } catch (e) {
@@ -7364,11 +7394,11 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                               setSmsSolde(nouveauSolde.solde);
                               const nouvelleCaisse = await fetchCaisseSms(groupId);
                               setSoldeCaisseSms(nouvelleCaisse);
-                              if (m.telephone) {
+                              if (m) {
                                 envoyerSMS({
                                   message: msgOperation(m.nom, "abonnement SMS mensuel", abonnementSmsConfig.prixMensuel, undefined, prelevementSmsMode === "espèces" ? "Réglé en espèces" : "Déduit de votre épargne"),
-                                  numeros: [m.telephone],
-                                  groupId,
+                                  destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
+                                  groupId, libelle: "Abonnement SMS",
                                 });
                               }
                               setPrelevementSmsMembreId(null);

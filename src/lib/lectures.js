@@ -89,11 +89,11 @@ export async function validerOperation(groupId, op, { nomGroupe } = {}) {
   // SMS seulement maintenant que c'est validé
   const libelle = p.libelle || RUBRIQUES[op.rubrique];
   for (const l of op.lignes) {
-    if (!l.telephone || !num(l.montant)) continue;
+    if (!num(l.montant)) continue;
     const solde = soldes[l.membreId];
     envoyerSMS({
       message: `Bonjour ${l.nom}, ${nomGroupe ? `${nomGroupe} : ` : ""}${libelle} de ${num(l.montant).toLocaleString("fr-FR")} FCFA enregistrée le ${op.date.split("-").reverse().join("/")}.${solde !== undefined && solde !== null ? ` Solde : ${Number(solde).toLocaleString("fr-FR")} FCFA.` : ""}`,
-      numeros: [l.telephone], groupId,
+      destinataires: [{ telephone: l.telephone, membreId: l.membreId }], groupId, libelle: libelle.charAt(0).toUpperCase() + libelle.slice(1),
     });
   }
 }
