@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, ShieldCheck, UserCog } from "lucide-react";
-import { fetchPostes, creerPoste, modifierPoste, supprimerPoste, attribuerPoste, MODULES, NIVEAUX, POSTES_PROPOSES, peut } from "../lib/postes";
+import { Plus, Pencil, Trash2, ShieldCheck, UserCog, Crown, Repeat } from "lucide-react";
+import { fetchPostes, creerPoste, modifierPoste, supprimerPoste, attribuerPoste, transfererAdministrateur, definirSuppleant, MODULES, NIVEAUX, POSTES_PROPOSES, peut } from "../lib/postes";
 import { useConfirmation, fmtF } from "../ui/Confirmation";
 import { fetchPretsBanque } from "../lib/banque2";
 import { fetchOperationsEnAttente, RUBRIQUES } from "../lib/lectures";
@@ -10,9 +10,12 @@ import { Fenetre, Champ, Pastille, Message, Choix } from "./communs";
 const TON_NIVEAU = { aucun: "neutre", lire: "bleu", saisir: "vert", valider: "or" };
 const COURT = { aucun: "—", lire: "lire", saisir: "saisir", valider: "valider" };
 
-export default function PostesModule({ groupId, membres, droits, onChange }) {
+export default function PostesModule({ groupId, membres, droits, admins = null, monMembreId = null, onAdminsChange, onChange }) {
   const { executer } = useConfirmation();
   const gere = peut(droits, "postes", "valider");
+  const adminNomme = !!admins?.administrateurId;
+  const estTitulaire = adminNomme && monMembreId === admins.administrateurId;
+  const [fenetreAdmin, setFenetreAdmin] = useState(null); // "transfert" | "suppleant"
   const [postes, setPostes] = useState([]);
   const [erreur, setErreur] = useState("");
   const [edition, setEdition] = useState(null); // poste à modifier, ou { nouveau: true }
@@ -29,6 +32,8 @@ export default function PostesModule({ groupId, membres, droits, onChange }) {
   useEffect(() => { if (groupId) recharger(); }, [groupId]);
 
   const actifs = membres.filter((m) => m.statut !== "inactif");
+  const nomDe = (id) => membres.find((m) => m.id === id)?.nom || "—";
+  const roleAdmin = (m) => !adminNomme ? null : m.id === admins.administrateurId ? "Administrateur" : m.id === admins.suppleantId ? "Suppléant" : null;
   const titulaires = (p) => actifs.filter((m) => m.posteId === p.id);
 
   const changerPoste = async (m, posteId) => {
@@ -52,7 +57,25 @@ export default function PostesModule({ groupId, membres, droits, onChange }) {
         {gere && <button type="button" className="adm-btn adm-btn-action" onClick={() => setEdition({ nouveau: true })}><Plus size={15} aria-hidden="true" /> Nouveau poste</button>}
       </div>
       <Message>{erreur}</Message>
-      {!gere && <Message ton="info">Seul le Président (ou le poste qui a « Postes et droits : valider ») peut modifier cette page.</Message>}
+      {adminNomme ? (
+        <div className="pt-admin">
+          <div className="pt-admin-haut">
+            <div>
+              <div className="pt-admin-etiquette"><Crown size={14} aria-hidden="true" /> Administrateur du groupe</div>
+              <div className="pt-admin-nom">{nomDe(admins.administrateurId)}</div>
+              <div className="m">Contrôle total · lui seul (et son suppléant) crée les postes, règle les droits et les attribue.</div>
+            </div>
+            {estTitulaire && <button type="button" className="adm-btn adm-btn-secondaire" onClick={() => setFenetreAdmin("transfert")}><Repeat size={15} aria-hidden="true" /> Transférer le rôle</button>}
+          </div>
+          <div className="pt-admin-suppleant">
+            Suppléant : <b>{admins.suppleantId ? nomDe(admins.suppleantId) : "aucun"}</b> — prend le relais si l'administrateur est absent.
+            {estTitulaire && <> <button type="button" className="adm-btn-ligne" onClick={() => setFenetreAdmin("suppleant")}>{admins.suppleantId ? "Changer" : "Choisir"}</button></>}
+          </div>
+        </div>
+      ) : (
+        <Message ton="info">Aucun administrateur n'est encore nommé pour ce groupe. L'assemblée choisit l'administrateur et son suppléant, puis le Super Admin les nomme. En attendant, le Président gère les postes.</Message>
+      )}
+      {!gere && <Message ton="info">{adminNomme ? "Seul l'administrateur du groupe (ou son suppléant) peut modifier cette page." : "Seul le Président (ou le poste qui a « Postes et droits : valider ») peut modifier cette page."}</Message>}
 
       <div className="bq-table-cadre">
         <table className="bq-table pt-matrice">
@@ -87,28 +110,70 @@ export default function PostesModule({ groupId, membres, droits, onChange }) {
           <thead><tr><th>Membre</th><th>Poste au bureau</th></tr></thead>
           <tbody>{actifs.map((m) => (
             <tr key={m.id}>
-              <td>{m.nom}{m.isPresident && <> <Pastille ton="or">Président (compte)</Pastille></>}{!m.posteId && m.isAdmin && <> <Pastille ton="violet">Accès complet</Pastille></>}</td>
+              <td>{m.nom}{roleAdmin(m) && <> <Pastille ton="or">{roleAdmin(m)}</Pastille></>}{m.isPresident && <> <Pastille ton="bleu">Président (compte)</Pastille></>}{!adminNomme && !m.posteId && m.isAdmin && <> <Pastille ton="violet">Accès complet</Pastille></>}</td>
               <td>
                 {gere ? (
                   <select className="adm-input" aria-label={`Poste de ${m.nom}`} value={m.posteId || ""} onChange={(e) => changerPoste(m, e.target.value || null)}>
-                    <option value="">{!m.posteId && m.isAdmin ? "Accès complet (sans poste)" : "Aucun — membre simple"}</option>
+                    <option value="">{roleAdmin(m) ? `Aucun poste (reste ${roleAdmin(m).toLowerCase()})` : !adminNomme && !m.posteId && m.isAdmin ? "Accès complet (sans poste)" : "Aucun — membre simple"}</option>
                     {postes.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
                   </select>
-                ) : (postes.find((p) => p.id === m.posteId)?.nom || (m.isAdmin ? "Accès complet" : "Membre simple"))}
+                ) : (postes.find((p) => p.id === m.posteId)?.nom || roleAdmin(m) || (!adminNomme && m.isAdmin ? "Accès complet" : "Membre simple"))}
               </td>
             </tr>
           ))}</tbody>
         </table>
       </div>
-      <div className="adm-aide adm-aide-espace"><ShieldCheck size={14} aria-hidden="true" /> « Accès complet » : administrateurs créés avant les postes. Donnez-leur un poste pour limiter leurs droits.</div>
+      {!adminNomme && <div className="adm-aide adm-aide-espace"><ShieldCheck size={14} aria-hidden="true" /> « Accès complet » : administrateurs créés avant les postes. Ils perdront cet accès quand l'administrateur du groupe sera nommé.</div>}
 
-      {edition && <EditionPoste poste={edition.nouveau ? null : edition} postes={postes} groupId={groupId} nbTitulaires={edition.nouveau ? 0 : titulaires(edition).length}
+      {fenetreAdmin && <FenetreAdmin mode={fenetreAdmin} groupId={groupId} admins={admins} actifs={actifs} nomDe={nomDe}
+        onFermer={() => setFenetreAdmin(null)} onFait={() => { setFenetreAdmin(null); onAdminsChange?.(); }} />}
+
+      {edition && <EditionPoste poste={edition.nouveau ? null : edition} postes={postes} groupId={groupId} adminNomme={adminNomme} nbTitulaires={edition.nouveau ? 0 : titulaires(edition).length}
         onFermer={() => setEdition(null)} onFait={() => { setEdition(null); recharger(); }} />}
     </>
   );
 }
 
-function EditionPoste({ poste, postes, groupId, nbTitulaires, onFermer, onFait }) {
+// Transfert du rôle d'administrateur, ou choix du suppléant.
+// Seul le rôle change : identifiant et mot de passe restent les mêmes.
+function FenetreAdmin({ mode, groupId, admins, actifs, nomDe, onFermer, onFait }) {
+  const { executer } = useConfirmation();
+  const transfert = mode === "transfert";
+  const [choix, setChoix] = useState(transfert ? "" : (admins.suppleantId || ""));
+  const [erreur, setErreur] = useState("");
+  const candidats = actifs.filter((m) => m.id !== admins.administrateurId);
+  const valider = async () => {
+    setErreur("");
+    if (transfert && !choix) { setErreur("Choisis le nouvel administrateur."); return; }
+    const res = await executer(transfert ? {
+      titre: "Transférer le rôle d'administrateur ?",
+      lignes: [["Administrateur actuel", nomDe(admins.administrateurId)], ["Nouvel administrateur", nomDe(choix)]],
+      alertes: [`${nomDe(admins.administrateurId)} perdra le contrôle total (il garde son poste au bureau s'il en a un).`, "Seul le rôle change : identifiant et mot de passe restent les mêmes.", choix === admins.suppleantId ? "Le suppléant devient administrateur : la place de suppléant sera libre." : null],
+      danger: true, libelleConfirmer: "Transférer", module: "postes", detailSucces: `Nouvel administrateur : ${nomDe(choix)}`,
+    } : {
+      titre: choix ? "Nommer ce suppléant ?" : "Retirer le suppléant ?",
+      lignes: [["Suppléant", choix ? nomDe(choix) : "Aucun"]],
+      alertes: [choix ? `${nomDe(choix)} aura le contrôle total, comme l'administrateur, pour prendre le relais.` : null],
+      module: "postes", detailSucces: choix ? `Suppléant : ${nomDe(choix)}` : "Suppléant retiré",
+    }, () => transfert ? transfererAdministrateur(groupId, choix) : definirSuppleant(groupId, choix || null));
+    if (res) onFait();
+  };
+  return (
+    <Fenetre titre={transfert ? "Transférer le rôle d'administrateur" : "Suppléant de l'administrateur"} onFermer={onFermer}>
+      <Champ label={transfert ? "Nouvel administrateur" : "Suppléant"} id="adm-choix">
+        <select id="adm-choix" className="adm-input" value={choix} onChange={(e) => setChoix(e.target.value)}>
+          <option value="">{transfert ? "— choisir un membre —" : "Aucun suppléant"}</option>
+          {candidats.map((m) => <option key={m.id} value={m.id}>{m.nom}{m.id === admins.suppleantId ? " (suppléant actuel)" : ""}</option>)}
+        </select>
+      </Champ>
+      <div className="adm-aide">{transfert ? "Le nouvel administrateur garde son identifiant et son mot de passe : seul son rôle change." : "Le suppléant a les mêmes droits que l'administrateur, mais ne peut pas transférer le rôle."}</div>
+      <Message>{erreur}</Message>
+      <button type="button" className="adm-btn adm-btn-action bq-plein" onClick={valider}>{transfert ? "Transférer" : "Enregistrer"}</button>
+    </Fenetre>
+  );
+}
+
+function EditionPoste({ poste, postes, groupId, adminNomme = false, nbTitulaires, onFermer, onFait }) {
   const { executer } = useConfirmation();
   const [nom, setNom] = useState(poste?.nom || "");
   const [droits, setDroits] = useState(() => ({ ...(poste?.droits || Object.fromEntries(MODULES.map((m) => [m.cle, "lire"]))) }));
@@ -128,7 +193,7 @@ function EditionPoste({ poste, postes, groupId, nbTitulaires, onFermer, onFait }
     const res = await executer({
       titre: poste ? `Enregistrer le poste « ${nom.trim()} » ?` : `Créer le poste « ${nom.trim()} » ?`,
       lignes: MODULES.filter((m) => droits[m.cle] !== "aucun").map((m) => [m.libelle, NIVEAUX.find((n) => n.cle === droits[m.cle])?.libelle]),
-      alertes: [droits.postes === "valider" ? "Ce poste pourra attribuer les postes et changer tous les droits." : null, poste && nbTitulaires ? `${nbTitulaires} membre(s) occupent ce poste : leurs droits changent tout de suite.` : null],
+      alertes: [droits.postes === "valider" && !adminNomme ? "Ce poste pourra attribuer les postes et changer tous les droits." : null, poste && nbTitulaires ? `${nbTitulaires} membre(s) occupent ce poste : leurs droits changent tout de suite.` : null],
       module: "postes", detailSucces: poste ? "Poste enregistré" : "Poste créé",
     }, () => poste ? modifierPoste(poste.id, { nom, droits }) : creerPoste(groupId, { nom, droits }));
     if (res) onFait();
@@ -156,7 +221,7 @@ function EditionPoste({ poste, postes, groupId, nbTitulaires, onFermer, onFait }
           <div key={m.cle} className="pt-ligne">
             <div><b>{m.libelle}</b>{m.aide && <div className="m pt-aide">{m.aide}</div>}</div>
             <Choix nom={m.libelle} valeur={droits[m.cle] || "aucun"} onChange={(v) => setDroits((x) => ({ ...x, [m.cle]: v }))}
-              options={NIVEAUX.map((n) => ({ valeur: n.cle, libelle: n.libelle }))} />
+              options={NIVEAUX.filter((n) => !(adminNomme && m.cle === "postes" && n.rang > 1)).map((n) => ({ valeur: n.cle, libelle: n.libelle }))} />
           </div>
         ))}
       </div>

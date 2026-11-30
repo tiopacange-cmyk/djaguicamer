@@ -21,7 +21,8 @@ import { fetchCompteReunion } from "./lib/banque2";
 import { fetchSommesGardees, fetchDettes, fetchReglesGroupe } from "./lib/caisse";
 import LecturesModule from "./banque/LecturesModule";
 import PostesModule, { AValider, compterAValider } from "./banque/PostesModule";
-import { fetchPostes, attribuerPoste, droitsEffectifs, peut as peutDroit, MODULES as MODULES_DROITS } from "./lib/postes";
+import NommerAdministrateur from "./ui/NommerAdministrateur";
+import { fetchPostes, attribuerPoste, droitsEffectifs, fetchAdministrateurs, fetchAdministrateursTousGroupes, peut as peutDroit, MODULES as MODULES_DROITS } from "./lib/postes";
 import { DroitsProvider } from "./ui/Droits";
 import { soumettreOperation, fetchOperationsEnAttente, LECTURES_DEFAUT } from "./lib/lectures";
 import { fetchTableauDeBordMembre } from "./lib/moncompte";
@@ -1028,6 +1029,8 @@ function SuperAdminScreen() {
   // Accès d'urgence
   const [showResetAccess, setShowResetAccess] = useState(false);
   const [adminsList, setAdminsList] = useState([]);
+  const [administrateursGroupes, setAdministrateursGroupes] = useState({}); // administrateur + suppléant par groupe
+  const [nommerAdminGroupe, setNommerAdminGroupe] = useState(null);
   const [chargementAdmins, setChargementAdmins] = useState(false);
   const [resetSelection, setResetSelection] = useState("");
   const [resetEnCours, setResetEnCours] = useState(false);
@@ -1056,8 +1059,9 @@ function SuperAdminScreen() {
       setGroupes(data);
       setErreur("");
       try {
-        const admins = await fetchAdminsDesGroupes();
+        const [admins, administrateurs] = await Promise.all([fetchAdminsDesGroupes(), fetchAdministrateursTousGroupes()]);
         setAdminsList(admins);
+        setAdministrateursGroupes(administrateurs);
       } catch (e2) {
         console.error("Erreur de chargement des admins", e2);
       }
@@ -1245,19 +1249,30 @@ function SuperAdminScreen() {
 
             <div style={{ marginTop: "22px" }} />
             <Table
-              cols={["Groupe", "Admin", "Formule", "Échéance", "SMS", "Statut", ""]}
+              cols={["Groupe", "Administrateur", "Formule", "Échéance", "SMS", "Statut", ""]}
               widths="1.3fr 1.3fr 0.9fr 1fr 0.7fr 0.9fr 1.1fr"
               rows={groupes.map((g) => {
                 const abo = g.subscriptions?.[0];
                 const admin = adminsList.find((a) => a.groupId === g.id);
+                const adm = administrateursGroupes[g.id];
                 return [
                   <b>{g.nom}</b>,
-                  admin ? (
-                    <div>
-                      <div style={{ fontSize: "13.5px", fontWeight: 600 }}>{admin.nom}</div>
-                      <div style={{ fontSize: "12px", color: C.sub }}>{admin.identifiant} · {admin.role}</div>
-                    </div>
-                  ) : <span style={{ color: C.sub, fontSize: 13 }}>—</span>,
+                  <div>
+                    {adm?.administrateurId ? (
+                      <>
+                        <div style={{ fontSize: "13.5px", fontWeight: 600 }}>👑 {adm.administrateurNom}</div>
+                        <div style={{ fontSize: "12px", color: C.sub }}>Suppléant : {adm.suppleantNom || "aucun"}</div>
+                      </>
+                    ) : (
+                      <>
+                        <Badge bg={C.warnBg} fg={C.warn}>⚠ Aucun administrateur</Badge>
+                        {admin && <div style={{ fontSize: "12px", color: C.sub, marginTop: 3 }}>Gestion actuelle : {admin.nom} ({admin.role})</div>}
+                      </>
+                    )}
+                    <button className="adm-btn-ligne" style={{ marginTop: 4 }} onClick={() => setNommerAdminGroupe(g)}>
+                      {adm?.administrateurId ? "Changer" : "Nommer"}
+                    </button>
+                  </div>,
                   abo ? (
                     <span><span style={{ color: planColor[abo.formule] || C.sub, fontWeight: 700 }}>{abo.formule}</span> {abo.periodicite && <span style={{ color: C.sub, fontSize: 12 }}>· {abo.periodicite}</span>}</span>
                   ) : "—",
@@ -1551,6 +1566,12 @@ function SuperAdminScreen() {
           </>
         )}
       </div>
+
+      {nommerAdminGroupe && (
+        <NommerAdministrateur groupe={nommerAdminGroupe} actuel={administrateursGroupes[nommerAdminGroupe.id]}
+          onFermer={() => setNommerAdminGroupe(null)}
+          onFait={async () => { setNommerAdminGroupe(null); setAdministrateursGroupes(await fetchAdministrateursTousGroupes()); }} />
+      )}
 
       {showRenouveler && (
         <Modal onClose={() => setShowRenouveler(null)} title={`Renouveler — ${showRenouveler.nom}`} icon={<CreditCard />} accentColor={C.vifVert}>
@@ -2160,9 +2181,13 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
   const [postesCharges, setPostesCharges] = useState(false);
   useEffect(() => {
     if (!groupId) return;
-    fetchPostes(groupId).then(setPostesBureau).catch((e) => { console.error("Chargement des postes", e); setPostesBureau([]); }).finally(() => setPostesCharges(true));
+    Promise.all([
+      fetchPostes(groupId).then(setPostesBureau).catch((e) => { console.error("Chargement des postes", e); setPostesBureau([]); }),
+      fetchAdministrateurs(groupId).then(setAdminsGroupe),
+    ]).finally(() => setPostesCharges(true));
   }, [groupId]);
-  const droits = useMemo(() => droitsEffectifs(monMembre, postesBureau), [monMembre, postesBureau]);
+  const [adminsGroupe, setAdminsGroupe] = useState(null); // { administrateurId, suppleantId }
+  const droits = useMemo(() => droitsEffectifs(monMembre, postesBureau, adminsGroupe), [monMembre, postesBureau, adminsGroupe]);
   const posteActuel = postesBureau.find((p) => p.id === monMembre?.poste_id) || null;
   const peut = (module, niveau = "lire") => peutDroit(droits, module, niveau);
   const MODULE_DE_VUE = { seances: "seances", tontine: "tontine", banque: "banque", caisse: "caisse", lectures: "lectures", assurance: "assurance", fonds: "fonds", depenses: "depenses", depots: "depots", bilan: "bilan", sms: "sms", membres: "membres", postes: "postes" };
@@ -3166,7 +3191,8 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
 
         {view === "postes" && (
           <DroitsProvider droits={droits}>
-            <PostesModule groupId={groupId} membres={membres} droits={droits}
+            <PostesModule groupId={groupId} membres={membres} droits={droits} admins={adminsGroupe} monMembreId={monMembre?.id}
+              onAdminsChange={async () => { setAdminsGroupe(await fetchAdministrateurs(groupId)); rechargerMembres(); }}
               onChange={(p, membresChanges) => { setPostesBureau(p); if (membresChanges) rechargerMembres(); }} />
           </DroitsProvider>
         )}
@@ -5653,7 +5679,9 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
             <div>
               <label className="adm-label" htmlFor="edit-poste">Poste au bureau</label>
               <select id="edit-poste" className="adm-input" value={editPoste} onChange={(e) => setEditPoste(e.target.value)}>
-                {!editMembre.posteId && editMembre.isAdmin
+                {[adminsGroupe?.administrateurId, adminsGroupe?.suppleantId].includes(editMembre.id)
+                  ? <option value="">Aucun poste (reste {editMembre.id === adminsGroupe.administrateurId ? "administrateur" : "suppléant"})</option>
+                  : !editMembre.posteId && editMembre.isAdmin && !adminsGroupe?.administrateurId
                   ? <><option value="">Accès complet (sans poste, inchangé)</option><option value="__aucun__">Aucun — membre simple</option></>
                   : <option value="">Aucun — membre simple</option>}
                 {postesBureau.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}

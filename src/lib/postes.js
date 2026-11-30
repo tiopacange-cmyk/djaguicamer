@@ -58,12 +58,65 @@ export const TOUS_LES_DROITS = Object.fromEntries(MODULES.map((m) => [m.cle, "va
 
 // Droits effectifs d'un membre du bureau.
 // Président, ou ancien administrateur sans poste : tous les droits.
-export function droitsEffectifs(monMembre, postes) {
+// admins = { administrateurId, suppleantId } du groupe (null si pas encore nommé).
+// Administrateur nommé : lui et son suppléant ont tous les droits et sont les
+// SEULS à gérer les postes ; le Président et les autres postes ne peuvent plus
+// dépasser « consulter » sur Postes et droits.
+// Pas encore d'administrateur : ancien fonctionnement (Président et anciens
+// comptes « accès complet » ont tout).
+export function droitsEffectifs(monMembre, postes, admins = null) {
   if (!monMembre) return {};
+  const poste = monMembre.poste_id ? postes.find((p) => p.id === monMembre.poste_id) : null;
+  if (admins?.administrateurId) {
+    if (monMembre.id === admins.administrateurId || monMembre.id === admins.suppleantId) return TOUS_LES_DROITS;
+    const base = monMembre.is_president ? TOUS_LES_DROITS : (poste ? poste.droits : {});
+    return RANG[base.postes] > RANG.lire ? { ...base, postes: "lire" } : base;
+  }
   if (monMembre.is_president) return TOUS_LES_DROITS;
   if (!monMembre.poste_id) return monMembre.is_admin ? TOUS_LES_DROITS : {};
-  const poste = postes.find((p) => p.id === monMembre.poste_id);
   return poste ? poste.droits : {};
+}
+
+// ---------- Administrateur du groupe (+ suppléant) ----------
+// Renvoie null si la base n'a pas encore les colonnes (script SQL pas lancé).
+export async function fetchAdministrateurs(groupId) {
+  const { data, error } = await supabase.from("groups").select("administrateur_id, suppleant_id").eq("id", groupId).maybeSingle();
+  if (error) { console.warn("Administrateur du groupe indisponible", error.message); return null; }
+  return { administrateurId: data?.administrateur_id || null, suppleantId: data?.suppleant_id || null };
+}
+
+export async function transfererAdministrateur(groupId, nouveauMembreId) {
+  const { error } = await supabase.rpc("djangui_transferer_administrateur", { gid: groupId, nouveau: nouveauMembreId });
+  if (error) throw error;
+}
+
+export async function definirSuppleant(groupId, membreId) {
+  const { error } = await supabase.rpc("djangui_definir_suppleant", { gid: groupId, suppleant: membreId || null });
+  if (error) throw error;
+}
+
+// Super Admin : administrateur et suppléant de chaque groupe, avec leurs noms.
+// { [groupId]: { administrateurId, suppleantId, administrateurNom, suppleantNom } }
+// Renvoie {} si la base n'a pas encore les colonnes (script SQL pas lancé).
+export async function fetchAdministrateursTousGroupes() {
+  const { data, error } = await supabase.from("groups").select("id, administrateur_id, suppleant_id");
+  if (error) { console.warn("Administrateurs des groupes indisponibles", error.message); return {}; }
+  const ids = [...new Set(data.flatMap((g) => [g.administrateur_id, g.suppleant_id]).filter(Boolean))];
+  let noms = {};
+  if (ids.length) {
+    const { data: mb } = await supabase.from("group_members").select("id, profile:profiles ( nom_complet )").in("id", ids);
+    noms = Object.fromEntries((mb || []).map((m) => [m.id, m.profile?.nom_complet || "—"]));
+  }
+  return Object.fromEntries(data.map((g) => [g.id, {
+    administrateurId: g.administrateur_id || null, suppleantId: g.suppleant_id || null,
+    administrateurNom: noms[g.administrateur_id] || null, suppleantNom: noms[g.suppleant_id] || null,
+  }]));
+}
+
+// Super Admin : nomme l'administrateur et le suppléant décidés par l'assemblée.
+export async function nommerAdministrateurs(groupId, { administrateurId, suppleantId, motif }) {
+  const { error } = await supabase.rpc("djangui_nommer_administrateurs", { gid: groupId, admin: administrateurId, suppleant: suppleantId || null, motif: motif || null });
+  if (error) throw error;
 }
 
 const versPoste = (p) => ({ id: p.id, nom: p.nom, droits: { ...Object.fromEntries(MODULES.map((m) => [m.cle, "aucun"])), ...(p.droits || {}) }, ordre: p.ordre ?? 100, modele: p.modele || null, description: p.description || "" });

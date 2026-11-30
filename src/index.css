@@ -2003,6 +2003,12 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .pt-modifier { font-size: 12px; }
 .pt-cellule { text-align: center; }
 .pt-aide { font-size: 12px; font-weight: 400; }
+.pt-admin { border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); background: color-mix(in srgb, var(--gold) 8%, var(--surface)); border-radius: 14px; padding: 14px 16px; margin: 4px 0 16px; }
+.pt-admin-haut { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.pt-admin-etiquette { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gold-text); }
+.pt-admin-nom { font-size: 19px; font-weight: 700; margin: 4px 0 2px; color: var(--ink); }
+.pt-admin-suppleant { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.pt-admin-suppleant b { color: var(--ink); }
 .pt-edition { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .pt-ligne { display: grid; grid-template-columns: minmax(180px, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .pt-ligne .bq-choix { margin: 0; justify-content: flex-end; }
