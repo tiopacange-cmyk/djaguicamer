@@ -2043,3 +2043,7 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .sms-tarif { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .sms-tarif .bq-champ { min-width: 200px; }
 .sms-coche { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; margin: 6px 0; }
+/* ---------- Journal d'activité ---------- */
+.journal-ligne { cursor: pointer; }
+.journal-ligne:hover td, .journal-ligne:focus-visible td { background: var(--surface-sunken); }
+.journal-table s { text-decoration-thickness: 1px; }

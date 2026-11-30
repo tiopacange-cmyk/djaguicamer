@@ -17,6 +17,8 @@ import { msgBienvenue } from "./sms/messages";
 import HistoriqueSms from "./sms/HistoriqueSms";
 import SmsCredits from "./sms/SmsCredits";
 import RenvoyerAcces from "./sms/RenvoyerAcces";
+import JournalActivite from "./journal/JournalActivite";
+import { noterJournal, appareilActuel } from "./lib/journal";
 import { ChampDate } from "./ui/ChampDate";
 import BanqueModule from "./banque/BanqueModule";
 import CaisseModule from "./banque/CaisseModule";
@@ -344,6 +346,12 @@ export default function AppPrototype() {
       setConnecte(true);
       setMonProfil(profil);
       setMesGroupes(groupes);
+      // Journal : une vraie connexion (tapée dans cet onglet), pas un rechargement.
+      if (connexionLanceeIci && !connexionNotee) {
+        connexionNotee = true;
+        const appareil = appareilActuel();
+        groupes.forEach((g) => noterJournal(g.group?.id, "connexion", "Connexion", appareil));
+      }
     } catch (e) {
       console.error("Erreur de chargement de session", e);
       // Affiche la vraie cause sur la page de connexion (au lieu d'un
@@ -516,6 +524,8 @@ export default function AppPrototype() {
 // connecte, celui-ci reçoit aussi l'événement, et ne doit alors jamais
 // déconnecter la personne (sinon l'autre onglet se déconnecte « tout seul »).
 let connexionLanceeIci = false;
+// Une seule ligne « Connexion » au journal par connexion.
+let connexionNotee = false;
 
 function lireSlugAdresse() {
   if (typeof window === "undefined") return "";
@@ -575,6 +585,7 @@ function ConnexionScreen({ onLoggedIn, sombre, onBasculerMode, messageRefus = ""
     onEffacerRefus?.();
     try {
       connexionLanceeIci = true;
+      connexionNotee = false;
       await signIn({ identifiant: identifiant.trim(), password });
       await onLoggedIn();
     } catch (e) {
@@ -958,6 +969,7 @@ function SuperAdminScreen() {
   const fmtFCFA = (n) => `${Math.round(n || 0).toLocaleString("fr-FR")} FCFA`;
   const [view, setView] = useState("dashboard");
   const [groupes, setGroupes] = useState([]);
+  const [journalGroupeId, setJournalGroupeId] = useState("");
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState("");
   const [themeEnCours, setThemeEnCours] = useState("");
@@ -1108,6 +1120,7 @@ function SuperAdminScreen() {
           { icon: <Repeat size={16} />, label: "SMS", key: "sms" },
           { icon: <CreditCard size={16} />, label: "Tarifs", key: "tarifs" },
           { icon: <ScrollText size={16} />, label: "Journal d'audit", key: "audit" },
+          { icon: <ListChecks size={16} />, label: "Journaux des groupes", key: "journaux" },
           { icon: <Palette size={16} />, label: "Thème", key: "theme" },
         ]}
         active={view} onSelect={setView}
@@ -1484,6 +1497,20 @@ function SuperAdminScreen() {
                 </div>
               ))}
             </div>
+          </>
+        )}
+
+        {view === "journaux" && (
+          <>
+            <h1 className="adm-titre">Journaux des groupes</h1>
+            <p className="adm-sous-titre adm-sous-titre-espace">
+              Journal d'activité de chaque groupe, pour le support. Lecture seule.
+            </p>
+            <select className="adm-input sms-mois" aria-label="Groupe" value={journalGroupeId} onChange={(e) => setJournalGroupeId(e.target.value)} style={{ marginBottom: 16 }}>
+              <option value="">— choisir un groupe —</option>
+              {groupes.map((g) => <option key={g.id} value={g.id}>{g.nom}</option>)}
+            </select>
+            {journalGroupeId && <JournalActivite key={journalGroupeId} groupId={journalGroupeId} nomGroupe={groupes.find((g) => g.id === journalGroupeId)?.nom} />}
           </>
         )}
 
@@ -2083,6 +2110,7 @@ function SuperAdminScreen() {
               try {
                 const admin = adminsList[parseInt(resetSelection, 10)];
                 const nouveauMdp = await reinitialiserMotDePasseDirect(admin.email, admin.groupId, admin.groupNom); succesOp();
+                noterJournal(admin.groupId, "acces", "Mot de passe réinitialisé (Super Admin)", `${admin.nom || admin.email}`, true);
                 setResetMotDePasseTemp(nouveauMdp);
                 await chargerAudit();
               } catch (e) {
@@ -3041,6 +3069,8 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
           { icon: <Repeat size={16} />, label: "SMS", key: "sms" },
           { icon: <UserCog size={16} />, label: "Membres", key: "membres" },
           { icon: <ShieldCheck size={16} />, label: "Postes et droits", key: "postes" },
+          // Journal d'activité : administrateur, suppléant et Président seulement.
+          ...(peutRenvoyerAcces ? [{ icon: <ScrollText size={16} />, label: "Journal d'activité", key: "journal" }] : []),
         ].filter((it) => !MODULE_DE_VUE[it.key] || peut(MODULE_DE_VUE[it.key], "lire"))
          .map((it) => ({ ...it, badge: it.badge ?? (MODULE_DE_VUE[it.key] && !peut(MODULE_DE_VUE[it.key], "saisir") ? "lire" : null) }))}
         active={view} onSelect={setView}
@@ -3470,6 +3500,16 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 />
               </div>
             )}
+          </>
+        )}
+
+        {view === "journal" && peutRenvoyerAcces && (
+          <>
+            <h1 className="adm-titre">Journal d'activité</h1>
+            <p className="adm-sous-titre adm-sous-titre-espace">
+              {nomGroupe} — tout ce qui a été fait dans le groupe, par qui et quand. Personne ne peut modifier ni effacer ce journal.
+            </p>
+            <JournalActivite groupId={groupId} nomGroupe={nomGroupe} />
           </>
         )}
 
@@ -5841,6 +5881,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                 try {
                   const membreChoisi = membres.find((m) => m.id === resetMembreId);
                   const nouveauMdp = await reinitialiserMotDePasseMembre(membreChoisi.email); succesOp();
+                  noterJournal(groupId, "acces", "Mot de passe réinitialisé (accès d'urgence)", `${membreChoisi.nom} (identifiant ${membreChoisi.identifiant || "—"})`, true);
                   setResetMembreMotDePasse(nouveauMdp);
                 } catch (e) {
                   console.error("Erreur de réinitialisation", e);

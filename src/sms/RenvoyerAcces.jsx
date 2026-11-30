@@ -3,6 +3,7 @@ import { KeyRound } from "lucide-react";
 import { reinitialiserMotDePasseMembre, genererMotDePasseTemp } from "../lib/membres";
 import { envoyerSMS } from "../lib/sms";
 import { msgBienvenue } from "./messages";
+import { noterJournal } from "../lib/journal";
 import { Fenetre, Message } from "../banque/communs";
 
 // ============================================================
@@ -25,6 +26,7 @@ export default function RenvoyerAcces({ membre, groupId, nomGroupe, slugGroupe, 
     setEtat("envoi");
     try {
       await reinitialiserMotDePasseMembre(membre.email, motDePasse);
+      noterJournal(groupId, "acces", "Accès renvoyés (nouveau mot de passe)", `${membre.nom} (identifiant ${membre.identifiant || "—"}) · SMS au ${membre.telephone || "aucun numéro"}`, true);
     } catch (e) {
       console.error(e);
       setErreur(`Le mot de passe n'a pas pu être changé : ${e.message || "erreur inconnue"}. Rien n'a été envoyé.`);
