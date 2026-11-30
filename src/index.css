@@ -2047,3 +2047,7 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .journal-ligne { cursor: pointer; }
 .journal-ligne:hover td, .journal-ligne:focus-visible td { background: var(--surface-sunken); }
 .journal-table s { text-decoration-thickness: 1px; }
+.log-verrou { max-width: 560px; margin: 24px auto; text-align: center; padding: 28px 24px; border: 1px dashed var(--border); border-radius: 16px; background: var(--surface); }
+.log-verrou-icone { font-size: 40px; margin-bottom: 8px; }
+.log-verrou p { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+.log-interrupteur.est-actif { border-color: var(--success); color: var(--success); }

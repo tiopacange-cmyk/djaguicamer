@@ -108,7 +108,7 @@ export default function JournalActivite({ groupId, nomGroupe }) {
     const csv = lignes.map((l) => l.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
     const url = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" }));
     const a = document.createElement("a");
-    a.href = url; a.download = `journal-${(nomGroupe || "groupe").replace(/[^a-z0-9]/gi, "-")}-${mois}.csv`;
+    a.href = url; a.download = `log-${(nomGroupe || "groupe").replace(/[^a-z0-9]/gi, "-")}-${mois}.csv`;
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
   };
 

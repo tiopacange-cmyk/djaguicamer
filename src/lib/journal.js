@@ -36,3 +36,23 @@ export function appareilActuel() {
   if (/linux/i.test(ua)) return "Ordinateur Linux";
   return "Appareil inconnu";
 }
+
+// ---------- Accès au Log (activé par le Super Admin) ----------
+// true / false ; true si la base n'a pas encore le réglage (ancien fonctionnement).
+export async function fetchLogActif(groupId) {
+  const { data, error } = await supabase.from("groups").select("log_actif").eq("id", groupId).maybeSingle();
+  if (error) return true;
+  return data?.log_actif !== false;
+}
+
+// Super Admin : { groupId: true/false } ; {} si la base n'a pas le réglage.
+export async function fetchLogsGroupes() {
+  const { data, error } = await supabase.from("groups").select("id, log_actif");
+  if (error) return {};
+  return Object.fromEntries((data || []).map((g) => [g.id, !!g.log_actif]));
+}
+
+export async function definirLog(groupId, actif) {
+  const { error } = await supabase.rpc("djangui_definir_log", { gid: groupId, actif });
+  if (error) throw new Error(error.message);
+}

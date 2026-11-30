@@ -18,7 +18,7 @@ import HistoriqueSms from "./sms/HistoriqueSms";
 import SmsCredits from "./sms/SmsCredits";
 import RenvoyerAcces from "./sms/RenvoyerAcces";
 import JournalActivite from "./journal/JournalActivite";
-import { noterJournal, appareilActuel } from "./lib/journal";
+import { noterJournal, appareilActuel, fetchLogActif, fetchLogsGroupes, definirLog } from "./lib/journal";
 import { ChampDate } from "./ui/ChampDate";
 import BanqueModule from "./banque/BanqueModule";
 import CaisseModule from "./banque/CaisseModule";
@@ -970,6 +970,7 @@ function SuperAdminScreen() {
   const [view, setView] = useState("dashboard");
   const [groupes, setGroupes] = useState([]);
   const [journalGroupeId, setJournalGroupeId] = useState("");
+  const [logsGroupes, setLogsGroupes] = useState({}); // { groupId: Log activé ? }
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState("");
   const [themeEnCours, setThemeEnCours] = useState("");
@@ -1060,9 +1061,10 @@ function SuperAdminScreen() {
       setGroupes(data);
       setErreur("");
       try {
-        const [admins, administrateurs] = await Promise.all([fetchAdminsDesGroupes(), fetchAdministrateursTousGroupes()]);
+        const [admins, administrateurs, logs] = await Promise.all([fetchAdminsDesGroupes(), fetchAdministrateursTousGroupes(), fetchLogsGroupes()]);
         setAdminsList(admins);
         setAdministrateursGroupes(administrateurs);
+        setLogsGroupes(logs);
       } catch (e2) {
         console.error("Erreur de chargement des admins", e2);
       }
@@ -1120,7 +1122,7 @@ function SuperAdminScreen() {
           { icon: <Repeat size={16} />, label: "SMS", key: "sms" },
           { icon: <CreditCard size={16} />, label: "Tarifs", key: "tarifs" },
           { icon: <ScrollText size={16} />, label: "Journal d'audit", key: "audit" },
-          { icon: <ListChecks size={16} />, label: "Journaux des groupes", key: "journaux" },
+          { icon: <ListChecks size={16} />, label: "Logs des groupes", key: "journaux" },
           { icon: <Palette size={16} />, label: "Thème", key: "theme" },
         ]}
         active={view} onSelect={setView}
@@ -1251,8 +1253,8 @@ function SuperAdminScreen() {
 
             <div style={{ marginTop: "22px" }} />
             <Table
-              cols={["Groupe", "Administrateur", "Formule", "Échéance", "SMS", "Statut", ""]}
-              widths="1.3fr 1.3fr 0.9fr 1fr 0.7fr 0.9fr 1.1fr"
+              cols={["Groupe", "Administrateur", "Formule", "Échéance", "SMS", "Log", "Statut", ""]}
+              widths="1.2fr 1.3fr 0.8fr 0.9fr 0.6fr 0.9fr 0.8fr 1.1fr"
               rows={groupes.map((g) => {
                 const abo = g.subscriptions?.[0];
                 const admin = adminsList.find((a) => a.groupId === g.id);
@@ -1297,6 +1299,20 @@ function SuperAdminScreen() {
                   >
                     {g.sms_credits ?? 0}
                   </span>,
+                  <button type="button" className={`adm-btn-ligne log-interrupteur${logsGroupes[g.id] ? " est-actif" : ""}`}
+                    aria-pressed={!!logsGroupes[g.id]} title={logsGroupes[g.id] ? "Log activé : cliquer pour verrouiller" : "Log verrouillé : cliquer pour activer"}
+                    onClick={async () => {
+                      const actif = !logsGroupes[g.id];
+                      const res = await executerOp({
+                        titre: actif ? `Activer le Log de ${g.nom} ?` : `Verrouiller le Log de ${g.nom} ?`,
+                        lignes: [["Groupe", g.nom], ["Log", actif ? "✅ Activé" : "🔒 Verrouillé"]],
+                        alertes: [actif ? "L'administrateur, son suppléant et le Président pourront lire tout le Log du groupe." : "Ils ne pourront plus le lire (le menu reste visible avec un cadenas). L'enregistrement continue."],
+                        libelleConfirmer: actif ? "Activer" : "Verrouiller", messageSucces: actif ? "Log activé" : "Log verrouillé", detailSucces: g.nom,
+                      }, () => definirLog(g.id, actif));
+                      if (res) setLogsGroupes((l) => ({ ...l, [g.id]: actif }));
+                    }}>
+                    {logsGroupes[g.id] ? "✅ Activé" : "🔒 Verrouillé"}
+                  </button>,
                   abo ? <Badge bg={(statusStyle[abo.statut] || statusStyle.actif).bg} fg={(statusStyle[abo.statut] || statusStyle.actif).fg}>{abo.statut}</Badge> : "—",
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                     <button
@@ -1502,9 +1518,9 @@ function SuperAdminScreen() {
 
         {view === "journaux" && (
           <>
-            <h1 className="adm-titre">Journaux des groupes</h1>
+            <h1 className="adm-titre">Logs des groupes</h1>
             <p className="adm-sous-titre adm-sous-titre-espace">
-              Journal d'activité de chaque groupe, pour le support. Lecture seule.
+              Log de chaque groupe, pour le support (toujours visible pour le Super Admin, même verrouillé pour le groupe). Lecture seule.
             </p>
             <select className="adm-input sms-mois" aria-label="Groupe" value={journalGroupeId} onChange={(e) => setJournalGroupeId(e.target.value)} style={{ marginBottom: 16 }}>
               <option value="">— choisir un groupe —</option>
@@ -2224,6 +2240,8 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
     ]).finally(() => setPostesCharges(true));
   }, [groupId]);
   const [adminsGroupe, setAdminsGroupe] = useState(null); // { administrateurId, suppleantId }
+  const [logActif, setLogActif] = useState(false); // Log ouvert par le Super Admin ?
+  useEffect(() => { if (groupId) fetchLogActif(groupId).then(setLogActif); }, [groupId]);
   const droits = useMemo(() => droitsEffectifs(monMembre, postesBureau, adminsGroupe), [monMembre, postesBureau, adminsGroupe]);
   // Renvoyer les accès (nouveau mot de passe + SMS) : le Président, et
   // l'administrateur / son suppléant.
@@ -3069,10 +3087,11 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
           { icon: <Repeat size={16} />, label: "SMS", key: "sms" },
           { icon: <UserCog size={16} />, label: "Membres", key: "membres" },
           { icon: <ShieldCheck size={16} />, label: "Postes et droits", key: "postes" },
-          // Journal d'activité : administrateur, suppléant et Président seulement.
-          ...(peutRenvoyerAcces ? [{ icon: <ScrollText size={16} />, label: "Journal d'activité", key: "journal" }] : []),
         ].filter((it) => !MODULE_DE_VUE[it.key] || peut(MODULE_DE_VUE[it.key], "lire"))
-         .map((it) => ({ ...it, badge: it.badge ?? (MODULE_DE_VUE[it.key] && !peut(MODULE_DE_VUE[it.key], "saisir") ? "lire" : null) }))}
+         .map((it) => ({ ...it, badge: it.badge ?? (MODULE_DE_VUE[it.key] && !peut(MODULE_DE_VUE[it.key], "saisir") ? "lire" : null) }))
+         // Log : toujours le dernier menu (administrateur, suppléant, Président) ;
+         // cadenas tant que le Super Admin ne l'a pas activé pour le groupe.
+         .concat(peutRenvoyerAcces ? [{ icon: <ScrollText size={16} />, label: "Log", key: "journal", badge: logActif ? null : "🔒" }] : [])}
         active={view} onSelect={setView}
       />
       <div className="app-main" style={{ flex: 1, minWidth: 0 }}>
@@ -3505,11 +3524,19 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
 
         {view === "journal" && peutRenvoyerAcces && (
           <>
-            <h1 className="adm-titre">Journal d'activité</h1>
+            <h1 className="adm-titre">Log</h1>
             <p className="adm-sous-titre adm-sous-titre-espace">
-              {nomGroupe} — tout ce qui a été fait dans le groupe, par qui et quand. Personne ne peut modifier ni effacer ce journal.
+              {nomGroupe} — tout ce qui a été fait dans le groupe, par qui et quand. Personne ne peut le modifier ni l'effacer.
             </p>
-            <JournalActivite groupId={groupId} nomGroupe={nomGroupe} />
+            {logActif
+              ? <JournalActivite groupId={groupId} nomGroupe={nomGroupe} />
+              : (
+                <div className="log-verrou" role="status">
+                  <div className="log-verrou-icone" aria-hidden="true">🔒</div>
+                  <b>Fonction non activée pour votre groupe.</b>
+                  <p>Le Log montre tout ce qui a été fait dans le groupe : qui, quand, avec les valeurs avant et après. Il est activé par 3Tsolution : contactez-nous pour l'ouvrir.</p>
+                </div>
+              )}
           </>
         )}
 
