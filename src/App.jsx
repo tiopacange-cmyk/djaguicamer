@@ -285,6 +285,7 @@ export default function AppPrototype() {
   // (aussi : lien de réinitialisation expiré ou déjà utilisé)
   const [refusLienGroupe, setRefusLienGroupe] = useState(() => lireErreurLienEmail());
 
+  const utilisateurConnecteRef = useRef(null);
   const chargerSessionEtRole = async () => {
     setChargementSession(true);
     try {
@@ -349,6 +350,7 @@ export default function AppPrototype() {
       setConnecte(true);
       setMonProfil(profil);
       setMesGroupes(groupes);
+      utilisateurConnecteRef.current = session.user?.id || null;
       // Journal : une vraie connexion (tapée dans cet onglet), pas un rechargement.
       if (connexionLanceeIci && !connexionNotee) {
         connexionNotee = true;
@@ -377,6 +379,9 @@ export default function AppPrototype() {
       // On ne recharge tout que lors d'une vraie connexion/déconnexion —
       // pas à chaque rafraîchissement automatique du jeton en arrière-plan,
       // qui ne change rien au profil ni aux groupes de la personne.
+      // Même personne déjà connectée (retour sur l'onglet, autre onglet) : on ne
+      // recharge pas tout l'écran, sinon le travail en cours serait perdu.
+      if (event === "SIGNED_IN" && _session?.user?.id && _session.user.id === utilisateurConnecteRef.current) return;
       if (event === "SIGNED_IN" || event === "SIGNED_OUT") {
         chargerSessionEtRole();
       }
@@ -2210,9 +2215,15 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
     if (!j || !m || !a) return null;
     return `${a.padStart(4, "0")}-${m.padStart(2, "0")}-${j.padStart(2, "0")}`;
   };
-  const [view, setView] = useState("tontine");
+  // Page ouverte retenue pour ce groupe : après un rechargement (téléphone en
+  // veille, retour sur l'application), on revient sur la même page.
+  const cleVue = `djangui.vue.${groupId}`;
+  const lireMemo = (cle, defaut) => { try { return sessionStorage.getItem(cle) || defaut; } catch { return defaut; } };
+  const [view, setViewBrut] = useState(() => lireMemo(cleVue, "tontine"));
+  const setView = (v) => { setViewBrut(v); try { sessionStorage.setItem(cleVue, v); } catch { /* ignoré */ } };
   // SMS : onglet, et fenêtre « Renvoyer ses accès » ({ membre, raison })
-  const [smsOnglet, setSmsOnglet] = useState("historique");
+  const [smsOnglet, setSmsOngletBrut] = useState(() => lireMemo(`djangui.smsOnglet.${groupId}`, "historique"));
+  const setSmsOnglet = (v) => { setSmsOngletBrut(v); try { sessionStorage.setItem(`djangui.smsOnglet.${groupId}`, v); } catch { /* ignoré */ } };
   // Séances : fenêtre « Calendrier et rappels », et rechargement du suivi
   const [showCalendrier, setShowCalendrier] = useState(false);
   const [versionCalendrier, setVersionCalendrier] = useState(0);
@@ -2273,7 +2284,8 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
   useEffect(() => {
     if (groupId && valideQuelqueChose) compterAValider(groupId).then(setNbAValider).catch(() => setNbAValider(0));
   }, [groupId, view, valideQuelqueChose]);
-  const [banqueOnglet, setBanqueOnglet] = useState("epargnes");
+  const [banqueOnglet, setBanqueOngletBrut] = useState(() => lireMemo(`djangui.banqueOnglet.${groupId}`, "epargnes"));
+  const setBanqueOnglet = (v) => { setBanqueOngletBrut(v); try { sessionStorage.setItem(`djangui.banqueOnglet.${groupId}`, v); } catch { /* ignoré */ } };
   const allerA = (vue, onglet) => { if (onglet) setBanqueOnglet(onglet); setView(vue); };
   const [showCreateTontine, setShowCreateTontine] = useState(false);
   const [tontineNom, setTontineNom] = useState("");

@@ -2067,3 +2067,6 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .cl-interet { width: 110px; text-align: right; padding: 6px 8px; }
 .bq-choix-option:disabled { opacity: .55; cursor: not-allowed; }
 .cl-rep { display: grid; grid-template-columns: 1fr 160px; gap: 8px 12px; align-items: center; margin: 10px 0; }
+.cl-table td.num, .cl-table th.d { white-space: nowrap; }
+.cl-table .cl-interet { width: 92px; }
+.cl-decision { width: auto; min-width: 120px; padding: 6px 8px; }

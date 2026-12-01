@@ -76,6 +76,44 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
     return parts.join(" · ");
   };
 
+  // Brouillon : si l'application se recharge (téléphone en veille, retour
+  // sur la page), la clôture en cours reprend là où elle s'était arrêtée.
+  const cleBrouillon = `djangui.cloture.${epargne.id}`;
+  const [brouillonLu, setBrouillonLu] = useState(false);
+  useEffect(() => {
+    try {
+      const b = JSON.parse(localStorage.getItem(cleBrouillon) || "null");
+      if (b) {
+        if (b.date) setDate(b.date);
+        if (b.modeInterets === "manuel" && urgenceAutorisee) setModeInterets("manuel");
+        if (b.taux) setTaux(b.taux);
+        if (b.manuels) setManuels(b.manuels);
+        if (b.repartitions) setRepartitions(b.repartitions);
+        if (b.caisse !== undefined) setCaisse(b.caisse);
+        if (b.motifEcart) setMotifEcart(b.motifEcart);
+        if (b.nomNouvelle) setNomNouvelle(b.nomNouvelle);
+        if (b.decisions) setDecisions(b.decisions);
+        if (b.calcule && b.date) setTimeout(() => calculerPour(b.date, b.decisions), 0);
+      }
+    } catch { /* stockage indisponible : on repart de zéro */ }
+    setBrouillonLu(true);
+  }, []);
+  useEffect(() => {
+    if (!brouillonLu || fini) return;
+    try { localStorage.setItem(cleBrouillon, JSON.stringify({ date, modeInterets, taux, manuels, repartitions, caisse, motifEcart, nomNouvelle, decisions, calcule: !!calculBrut })); } catch { /* ignoré */ }
+  }, [brouillonLu, date, modeInterets, taux, manuels, repartitions, caisse, motifEcart, nomNouvelle, decisions, calculBrut, fini]);
+
+  const calculerPour = async (dateFr, decisionsGardees) => {
+    const d = versDateISO(dateFr);
+    if (!d) return;
+    setEnCalcul(true);
+    try {
+      const c = await preparerCloture(groupId, epargne, d);
+      setCalcul(c);
+      setDecisions((x) => Object.fromEntries(c.membres.map((m) => [m.membreId, (decisionsGardees || x)[m.membreId] || "recuperer"])));
+    } catch (e) { console.error(e); } finally { setEnCalcul(false); }
+  };
+
   const calculer = async () => {
     setErreur("");
     const d = versDateISO(date);
@@ -93,6 +131,8 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
   // Après un règlement de prêt fait depuis la clôture, on recalcule.
   useEffect(() => { if (calcul) calculer(); }, [version]);
 
+  // Colonnes « Nombres » et « % » : seulement si elles servent (calcul automatique avec des nombres).
+  const voirNombres = !!calcul && modeInterets === "calcul" && calcul.membres.some((m) => m.nombres > 0);
   const compte = caisse === "" ? null : nombre(caisse);
   const ecart = calcul && compte !== null ? compte - calcul.caisseAttendue : 0;
 
@@ -136,6 +176,7 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
         envoyerSMS({ message: messageCloture({ prefixe, m, decision, rep, epargneNom: epargne.nom, nomNouvelle: nomNouvelle.trim() }), destinataires: [{ telephone: m.telephone, membreId: m.membreId }], groupId, libelle: "Clôture d'épargne" });
       }
     }
+    try { localStorage.removeItem(cleBrouillon); } catch { /* ignoré */ }
     setFini(res);
   };
 
@@ -209,22 +250,29 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
             </div>
           )}
           <div className="bq-table-cadre">
-            <table className="bq-table">
-              <thead><tr><th>Membre</th><th className="d">Épargne</th><th className="d">Nombres</th><th className="d">%</th><th className="d">Intérêts</th><th className="d">Total</th><th>Décision</th><th></th></tr></thead>
-              <tbody>{calcul.membres.map((m) => (
+            <table className="bq-table cl-table">
+              <thead><tr><th>Membre</th><th className="d">Épargne</th>{voirNombres && <><th className="d">Nombres</th><th className="d">%</th></>}<th className="d">Intérêts</th><th className="d">Total</th><th>Décision</th><th></th></tr></thead>
+              <tbody>{calcul.membres.map((m, i) => (
                 <tr key={m.membreId}>
-                  <td>{m.nom}</td><td className="d num">{fmtF(m.capital)}</td><td className="d num m">{Math.round(m.nombres).toLocaleString("fr-FR")}</td>
-                  <td className="d num m">{m.pourcentage.toFixed(2)} %</td><td className="d num bq-or">{modeInterets === "manuel"
-                    ? <input className="adm-input cl-interet" inputMode="numeric" aria-label={`Intérêts de ${m.nom}`} value={manuels[m.membreId] ?? String(m.interets)}
-                        onChange={(e) => setManuels((x) => ({ ...x, [m.membreId]: e.target.value.replace(/\D/g, "") }))} />
+                  <td>{m.nom}</td><td className="d num">{fmtF(m.capital)}</td>
+                  {voirNombres && <><td className="d num m">{Math.round(m.nombres).toLocaleString("fr-FR")}</td><td className="d num m">{m.pourcentage.toFixed(2)} %</td></>}
+                  <td className="d num bq-or">{modeInterets === "manuel"
+                    ? <input className="adm-input cl-interet" inputMode="numeric" enterKeyHint="next" data-rang={i} aria-label={`Intérêts de ${m.nom}`} value={manuels[m.membreId] ?? String(m.interets)}
+                        onChange={(e) => setManuels((x) => ({ ...x, [m.membreId]: e.target.value.replace(/\D/g, "") }))}
+                        onFocus={(e) => e.target.select()}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); document.querySelector(`.cl-interet[data-rang="${i + 1}"]`)?.focus(); } }} />
                     : fmtF(m.interets)}</td><td className="d num"><b>{fmtF(m.total)}</b></td>
-                  <td><Choix nom={`Décision ${m.nom}`} valeur={decisions[m.membreId]} onChange={(v) => { if (v === "repartir") setARepartir(m); else setDecisions((x) => ({ ...x, [m.membreId]: v })); }}
-                    options={[{ valeur: "recuperer", libelle: "Récupère" }, { valeur: "reconduire", libelle: "Reconduit" }, { valeur: "repartir", libelle: "Répartir…" }]} />
-                    {decisions[m.membreId] === "repartir" && <div className="adm-aide">{resumeRep(m)} <button type="button" className="lien-bouton" onClick={() => setARepartir(m)}>modifier</button></div>}</td>
+                  <td>
+                    <select className="adm-input cl-decision" aria-label={`Décision ${m.nom}`} value={decisions[m.membreId] || "recuperer"}
+                      onChange={(e) => { const v = e.target.value; if (v === "repartir") setARepartir(m); else setDecisions((x) => ({ ...x, [m.membreId]: v })); }}>
+                      <option value="recuperer">Récupère</option><option value="reconduire">Reconduit</option><option value="repartir">Répartir…</option>
+                    </select>
+                    {decisions[m.membreId] === "repartir" && <div className="adm-aide">{resumeRep(m)} <button type="button" className="lien-bouton" onClick={() => setARepartir(m)}>modifier</button></div>}
+                  </td>
                   <td className="d"><button type="button" className="adm-btn-ligne" aria-label={`Relevé de ${m.nom}`} onClick={() => imprimer(m)}><Printer size={14} aria-hidden="true" /></button></td>
                 </tr>
               ))}</tbody>
-              <tfoot><tr><td><b>Total</b></td><td className="d num"><b>{fmtF(calcul.capitalMembres)}</b></td><td></td><td></td>
+              <tfoot><tr><td><b>Total</b></td><td className="d num"><b>{fmtF(calcul.capitalMembres)}</b></td>{voirNombres && <><td></td><td></td></>}
                 <td className="d num bq-or"><b>{fmtF(calcul.cagnotte - calcul.reste)}</b></td><td className="d num"><b>{fmtF(calcul.membres.reduce((s, m) => s + m.total, 0))}</b></td><td></td><td></td></tr></tfoot>
             </table>
           </div>

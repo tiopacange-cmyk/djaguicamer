@@ -36,7 +36,13 @@ export default function BanqueModule({ groupId, nomGroupe, membres, utilisateur,
   const [fiche, setFiche] = useState(null);
   const [reglement, setReglement] = useState(null);
   const [annulation, setAnnulation] = useState(null);
-  const [cloture, setCloture] = useState(null);
+  const [cloture, setClotureBrut] = useState(null);
+  // La clôture ouverte est retenue : après un rechargement de la page, elle se rouvre.
+  const cleCloture = `djangui.clotureOuverte.${groupId}`;
+  const setCloture = (ep) => {
+    setClotureBrut(ep);
+    try { if (ep) sessionStorage.setItem(cleCloture, ep.id); else sessionStorage.removeItem(cleCloture); } catch { /* ignoré */ }
+  };
   const [ecritureCompte, setEcritureCompte] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -44,6 +50,11 @@ export default function BanqueModule({ groupId, nomGroupe, membres, utilisateur,
     try {
       const [e, p, m, c] = await Promise.all([fetchEpargnesBanque(groupId), fetchPretsBanque(groupId), fetchMouvementsBanque(groupId), fetchCompteReunion(groupId)]);
       setEpargnes(e); setPrets(p); setMouvements(m); setCompte(c); setErreur(""); setVersion((v) => v + 1);
+      try {
+        const id = sessionStorage.getItem(cleCloture);
+        const ep = id && e.find((x) => x.id === id && x.statut !== "clôturée");
+        if (ep) setClotureBrut((actuelle) => actuelle || ep);
+      } catch { /* ignoré */ }
     } catch (err) {
       console.error("Erreur de chargement de la banque", err);
       setErreur("Impossible de charger la banque. Vérifie que la mise à jour de la base (script SQL) a bien été faite.");
