@@ -15,11 +15,13 @@ export async function fetchConfigAbonnementSms(groupId) {
 }
 
 export async function definirConfigAbonnementSms(groupId, prixMensuel, credits) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("groups")
     .update({ sms_abonnement_prix_mensuel: prixMensuel, sms_abonnement_credits: credits })
-    .eq("id", groupId);
+    .eq("id", groupId)
+    .select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("Tarif non enregistré : la base refuse la modification (script 2026-12-solde-sms-membres.sql pas lancé ?).");
 }
 
 // ============================================================
@@ -69,54 +71,61 @@ export async function fetchDejaPreleves(groupId, mois) {
   return data.map((p) => p.membre_id);
 }
 
-// Effectue le prélèvement d'un membre pour le mois donné : ajoute
-// les crédits SMS correspondants au pool du groupe, et débite
-// l'épargne du membre si le mode choisi est "déduit banque".
-export async function effectuerPrelevementSms(groupId, membreId, mois, montant, credits, modePaiement, epargneId) {
-  if (modePaiement === "déduit banque") {
-    if (!epargneId) throw new Error("Choisis l'épargne à débiter.");
-    const { data: ep, error: errLecture } = await supabase.from("epargnes").select("solde").eq("id", epargneId).single();
-    if (errLecture) throw errLecture;
-    const nouveauSolde = ep.solde - montant;
-    const { error: errMvt } = await supabase.from("epargne_mouvements").insert({
-      epargne_id: epargneId, membre_id: membreId, type: "Retrait", montant, date_mouvement: new Date().toISOString().slice(0, 10), solde_apres: nouveauSolde,
-    });
-    if (errMvt) throw errMvt;
-    const { error: errMaj } = await supabase.from("epargnes").update({ solde: nouveauSolde }).eq("id", epargneId);
-    if (errMaj) throw errMaj;
-  }
+const BASE_PAS_A_JOUR = "La base n'est pas à jour : lance le script 2026-12-solde-sms-membres.sql dans Supabase.";
+const fonctionAbsente = (e) => e?.code === "PGRST202" || /could not find the function/i.test(e?.message || "");
 
-  const { error: errPrelevement } = await supabase.from("sms_prelevements").insert({
-    group_id: groupId,
-    membre_id: membreId,
-    mois,
-    montant,
-    mode_paiement: modePaiement,
-    epargne_id: modePaiement === "déduit banque" ? epargneId : null,
+// Crédite le solde SMS d'un membre, en une seule opération dans la base :
+// stock du groupe -nb, solde du membre +nb, caisse SMS +montant (et retrait
+// de l'épargne si payé par l'épargne). motif : abonnement | recharge | offert
+export async function crediterMembreSms(groupId, membreId, { nb, motif, montant = 0, modePaiement = "espèces", epargneId = null, mois = null }) {
+  const { data, error } = await supabase.rpc("djangui_sms_crediter_membre", {
+    gid: groupId, membre: membreId, nb, motif, montant, mode_paiement: modePaiement, epargne: epargneId || null, mois,
   });
-  if (errPrelevement) throw errPrelevement;
+  if (error) throw fonctionAbsente(error) ? new Error(BASE_PAS_A_JOUR) : new Error(error.message);
+  return data; // nouveau solde du membre
+}
 
-  // L'argent atterrit réellement dans la caisse SMS, quel que soit
-  // le mode de paiement (comme la caisse des amendes).
-  const { data: caisse, error: errCaisse } = await supabase
-    .from("caisse_sms")
-    .select("id, solde")
-    .eq("group_id", groupId)
-    .maybeSingle();
-  if (errCaisse) throw errCaisse;
+// Prélèvement de l'abonnement du mois : le membre reçoit ses SMS sur son
+// solde (le stock du groupe baisse d'autant), l'argent entre dans la caisse SMS.
+export async function effectuerPrelevementSms(groupId, membreId, mois, montant, credits, modePaiement, epargneId) {
+  if (modePaiement === "déduit banque" && !epargneId) throw new Error("Choisis l'épargne à débiter.");
+  return crediterMembreSms(groupId, membreId, { nb: credits, motif: "abonnement", montant, modePaiement, epargneId, mois });
+}
 
-  if (caisse) {
-    const { error } = await supabase.from("caisse_sms").update({ solde: caisse.solde + montant }).eq("id", caisse.id);
-    if (error) throw error;
-  } else {
-    const { error } = await supabase.from("caisse_sms").insert({ group_id: groupId, solde: montant });
-    if (error) throw error;
-  }
+// Soldes SMS des membres : { membreId: solde }. null si la base n'est pas à jour.
+export async function fetchSoldesSmsMembres(groupId) {
+  const { data, error } = await supabase.from("sms_comptes_membres").select("membre_id, solde").eq("group_id", groupId);
+  if (error) { console.warn("Soldes SMS indisponibles", error.message); return null; }
+  return Object.fromEntries((data || []).map((c) => [c.membre_id, c.solde]));
+}
 
-  const { data: groupe, error: errLectureGroupe } = await supabase.from("groups").select("sms_credits").eq("id", groupId).single();
-  if (errLectureGroupe) throw errLectureGroupe;
-  const { error: errCredits } = await supabase.from("groups").update({ sms_credits: groupe.sms_credits - credits }).eq("id", groupId);
-  if (errCredits) throw errCredits;
+export async function fetchMouvementsSmsMembres(groupId, { membreId, limite = 30 } = {}) {
+  let q = supabase.from("sms_mouvements_membres").select("id, membre_id, delta, motif, mois, montant, mode_paiement, solde_apres, par_nom, created_at")
+    .eq("group_id", groupId).order("created_at", { ascending: false }).limit(limite);
+  if (membreId) q = q.eq("membre_id", membreId);
+  const { data, error } = await q;
+  if (error) { console.warn("Mouvements SMS indisponibles", error.message); return []; }
+  return data || [];
+}
+
+// « groupe » (par défaut) ou « membre » : qui paie les SMS d'opérations.
+export async function fetchModeSms(groupId) {
+  const { data, error } = await supabase.from("groups").select("sms_mode").eq("id", groupId).maybeSingle();
+  if (error) return null; // base pas à jour
+  return data?.sms_mode || "groupe";
+}
+
+export async function definirModeSms(groupId, mode) {
+  const { data, error } = await supabase.from("groups").update({ sms_mode: mode }).eq("id", groupId).select("id");
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error("Réglage non enregistré : droits insuffisants.");
+}
+
+// Mon solde SMS (espace membre). null si la base n'est pas à jour.
+export async function fetchMonSoldeSms(membreId) {
+  const { data, error } = await supabase.from("sms_comptes_membres").select("solde").eq("membre_id", membreId).maybeSingle();
+  if (error) return null;
+  return data?.solde || 0;
 }
 
 export async function fetchCaisseSms(groupId) {
