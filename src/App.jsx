@@ -3278,6 +3278,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
           <BanqueModule
             key={banqueOnglet}
             ongletInitial={banqueOnglet}
+            urgenceAutorisee={adminsGroupe?.administrateurId ? [adminsGroupe.administrateurId, adminsGroupe.suppleantId].includes(monMembre?.id) : !!monMembre?.is_president}
             groupId={groupId}
             nomGroupe={nomGroupe}
             membres={membres}

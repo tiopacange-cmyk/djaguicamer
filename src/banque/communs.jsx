@@ -43,7 +43,7 @@ export function Choix({ options, valeur, onChange, nom }) {
   return (
     <div className="bq-choix" role="radiogroup" aria-label={nom}>
       {options.map((o) => (
-        <button key={o.valeur} type="button" role="radio" aria-checked={valeur === o.valeur}
+        <button key={o.valeur} type="button" role="radio" aria-checked={valeur === o.valeur} disabled={!!o.desactive}
           className={`bq-choix-option${valeur === o.valeur ? " est-actif" : ""}`} onClick={() => onChange(o.valeur)}>
           {o.libelle}
         </button>

@@ -21,7 +21,7 @@ const TON_STATUT = { "en cours": "or", "en retard": "rouge", "remboursé": "vert
 
 const aujourdhuiISO = () => new Date().toISOString().slice(0, 10);
 
-export default function BanqueModule({ groupId, nomGroupe, membres, utilisateur, onCotisation, onCreerEpargne, rafraichir = 0, ongletInitial = "epargnes" }) {
+export default function BanqueModule({ groupId, nomGroupe, membres, utilisateur, onCotisation, onCreerEpargne, rafraichir = 0, ongletInitial = "epargnes", urgenceAutorisee = false }) {
   const { peut } = useDroits();
   const [onglet, setOnglet] = useState(ongletInitial);
   const [epargnes, setEpargnes] = useState([]);
@@ -156,7 +156,7 @@ export default function BanqueModule({ groupId, nomGroupe, membres, utilisateur,
           onFermer={() => setFiche(null)} onRegler={(p) => setReglement(p)} onAnnulerRemb={peut("annulations", "valider") ? (p, r) => setAnnulation({ type: "remboursement", objet: r, pret: p }) : null} onFait={recharger} />
       )}
       {cloture && (
-        <ClotureEpargne epargne={cloture} groupId={groupId} nomGroupe={nomGroupe} utilisateur={utilisateur} version={version}
+        <ClotureEpargne epargne={cloture} groupId={groupId} nomGroupe={nomGroupe} utilisateur={utilisateur} version={version} urgenceAutorisee={urgenceAutorisee}
           onRegler={(p) => setReglement(p)} onFermer={() => { setCloture(null); recharger(); }} />
       )}
       {reglement && (

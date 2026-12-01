@@ -12,8 +12,8 @@ import { useDroits } from "../ui/Droits";
 // 1. date · 2. prêts non soldés · 3. caisse comptée · 4. partage
 // et décisions · 5. relevés imprimables
 // ============================================================
-export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, version = 0, onRegler, onFermer }) {
-  const { executer } = useConfirmation();
+export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, version = 0, urgenceAutorisee = false, onRegler, onFermer }) {
+  const { executer, confirmer } = useConfirmation();
   const { peut } = useDroits();
   const [date, setDate] = useState(epargne.dateCloture ? versDateFr(epargne.dateCloture) : "");
   const [calculBrut, setCalcul] = useState(null);
@@ -137,10 +137,22 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
             </>)}
 
           <div className="bq-etape"><span className="bq-num">4</span> Partage des intérêts et décisions</div>
-          <Choix nom="Intérêts" valeur={modeInterets} onChange={setModeInterets} options={[
+          <Choix nom="Intérêts" valeur={modeInterets} onChange={async (v) => {
+            if (v === "calcul") { setModeInterets("calcul"); return; }
+            // Mode d'urgence : seulement l'administrateur du groupe (ou son suppléant).
+            if (!urgenceAutorisee) return;
+            const ok = await confirmer({
+              titre: "Utiliser les intérêts fixés à la main ?", danger: true,
+              lignes: [["Usage", "urgence seulement"]],
+              alertes: ["À utiliser seulement si le groupe a commencé l'application en cours de cycle (prêts et intérêts faits hors de l'application).", "Ce choix et les montants saisis seront notés dans le résumé de la clôture et dans le Log."],
+              libelleConfirmer: "Oui, fixer à la main",
+            });
+            if (ok) setModeInterets("manuel");
+          }} options={[
             { valeur: "calcul", libelle: "Calculés par l'application (méthode des nombres)" },
-            { valeur: "manuel", libelle: "Fixés à la main" },
+            { valeur: "manuel", libelle: urgenceAutorisee ? "Fixés à la main (urgence)" : "🔒 Fixés à la main (administrateur)", desactive: !urgenceAutorisee },
           ]} />
+          {!urgenceAutorisee && <div className="adm-aide">« Fixés à la main » est réservé à l'administrateur du groupe, en cas d'urgence (groupe qui a commencé l'application en cours de cycle).</div>}
           {modeInterets === "manuel" && (
             <div className="bq-ligne-champs">
               <Champ label="Taux sur le capital de chacun (%)" id="cl-taux" aide="Remplit la case de chaque membre (arrondi au franc inférieur). Chaque case reste modifiable.">
