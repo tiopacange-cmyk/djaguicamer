@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Printer, Calculator, CheckCircle2 } from "lucide-react";
 import { preparerCloture, cloturerEpargneBanque } from "../lib/banque2";
 import { envoyerSMS } from "../lib/sms";
@@ -16,7 +16,23 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
   const { executer } = useConfirmation();
   const { peut } = useDroits();
   const [date, setDate] = useState(epargne.dateCloture ? versDateFr(epargne.dateCloture) : "");
-  const [calcul, setCalcul] = useState(null);
+  const [calculBrut, setCalcul] = useState(null);
+  // Intérêts : calculés par l'application (méthode des nombres), ou fixés
+  // à la main (ex. 10 % du capital de chacun), case modifiable par membre.
+  const [modeInterets, setModeInterets] = useState("calcul");
+  const [taux, setTaux] = useState("10");
+  const [manuels, setManuels] = useState({}); // { membreId: "montant saisi" }
+  const calcul = useMemo(() => {
+    if (!calculBrut || modeInterets !== "manuel") return calculBrut;
+    const t = Number(String(taux).replace(",", ".")) || 0;
+    const membres = calculBrut.membres.map((m) => {
+      const saisi = manuels[m.membreId];
+      const interets = saisi !== undefined && saisi !== "" ? nombre(saisi) : Math.floor((m.capital * t) / 100);
+      return { ...m, interets, total: m.capital + interets, pourcentage: m.capital ? (interets * 100) / m.capital : 0 };
+    });
+    const cagnotte = membres.reduce((s, m) => s + m.interets, 0);
+    return { ...calculBrut, membres, cagnotte, reste: 0, caisseAttendue: calculBrut.capitalMembres + cagnotte - calculBrut.capitalPrete, manuel: { taux: t } };
+  }, [calculBrut, modeInterets, taux, manuels]);
   const [enCalcul, setEnCalcul] = useState(false);
   const [caisse, setCaisse] = useState("");
   const [motifEcart, setMotifEcart] = useState("");
@@ -56,14 +72,15 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
     const res = await executer({
       module: "clotures", niveau: "valider",
       titre: `Clôturer ${epargne.nom} ?`,
-      lignes: [["Date de clôture", versDateFr(calcul.dateCloture)], ["Épargne des membres", fmtF(calcul.capitalMembres)], ["Intérêts à partager", fmtF(calcul.cagnotte)],
+      lignes: [["Date de clôture", versDateFr(calcul.dateCloture)], ["Épargne des membres", fmtF(calcul.capitalMembres)],
+        ["Intérêts à partager", `${fmtF(calcul.cagnotte)}${calcul.manuel ? " (fixés à la main)" : ""}`],
         ["Caisse attendue", fmtF(calcul.caisseAttendue)], ["Caisse comptée", fmtF(compte)], ecart ? ["Écart", `${ecart > 0 ? "+" : "−"} ${fmtF(Math.abs(ecart))} — ${motifEcart}`] : null,
         ["Récupèrent", String(calcul.membres.length - reconduits)], ["Reconduisent", String(reconduits)],
         calcul.reste ? ["Reste d'arrondi → compte de la réunion", fmtF(calcul.reste)] : null,
         calcul.pretsOuverts.length ? ["Prêts reportés au nouveau cycle", String(calcul.pretsOuverts.length)] : null].filter(Boolean),
       alertes: ["La clôture est définitive : l'épargne passe en « clôturée »."],
       libelleConfirmer: "Clôturer", detailSucces: `${epargne.nom} clôturée`,
-    }, () => cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle: nomNouvelle.trim(), caisseComptee: compte, saisiPar: utilisateur }));
+    }, () => cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle: nomNouvelle.trim(), caisseComptee: compte, saisiPar: utilisateur, interetsManuels: calcul.manuel || null }));
     if (!res) return;
     if (sms) {
       for (const m of calcul.membres) {
@@ -120,13 +137,27 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
             </>)}
 
           <div className="bq-etape"><span className="bq-num">4</span> Partage des intérêts et décisions</div>
+          <Choix nom="Intérêts" valeur={modeInterets} onChange={setModeInterets} options={[
+            { valeur: "calcul", libelle: "Calculés par l'application (méthode des nombres)" },
+            { valeur: "manuel", libelle: "Fixés à la main" },
+          ]} />
+          {modeInterets === "manuel" && (
+            <div className="bq-ligne-champs">
+              <Champ label="Taux sur le capital de chacun (%)" id="cl-taux" aide="Remplit la case de chaque membre (arrondi au franc inférieur). Chaque case reste modifiable.">
+                <input id="cl-taux" className="adm-input" inputMode="decimal" value={taux} onChange={(e) => { setTaux(e.target.value.replace(/[^\d.,]/g, "")); setManuels({}); }} />
+              </Champ>
+            </div>
+          )}
           <div className="bq-table-cadre">
             <table className="bq-table">
               <thead><tr><th>Membre</th><th className="d">Épargne</th><th className="d">Nombres</th><th className="d">%</th><th className="d">Intérêts</th><th className="d">Total</th><th>Décision</th><th></th></tr></thead>
               <tbody>{calcul.membres.map((m) => (
                 <tr key={m.membreId}>
                   <td>{m.nom}</td><td className="d num">{fmtF(m.capital)}</td><td className="d num m">{Math.round(m.nombres).toLocaleString("fr-FR")}</td>
-                  <td className="d num m">{m.pourcentage.toFixed(2)} %</td><td className="d num bq-or">{fmtF(m.interets)}</td><td className="d num"><b>{fmtF(m.total)}</b></td>
+                  <td className="d num m">{m.pourcentage.toFixed(2)} %</td><td className="d num bq-or">{modeInterets === "manuel"
+                    ? <input className="adm-input cl-interet" inputMode="numeric" aria-label={`Intérêts de ${m.nom}`} value={manuels[m.membreId] ?? String(m.interets)}
+                        onChange={(e) => setManuels((x) => ({ ...x, [m.membreId]: e.target.value.replace(/\D/g, "") }))} />
+                    : fmtF(m.interets)}</td><td className="d num"><b>{fmtF(m.total)}</b></td>
                   <td><Choix nom={`Décision ${m.nom}`} valeur={decisions[m.membreId]} onChange={(v) => setDecisions((x) => ({ ...x, [m.membreId]: v }))}
                     options={[{ valeur: "recuperer", libelle: "Récupère" }, { valeur: "reconduire", libelle: "Reconduit" }]} /></td>
                   <td className="d"><button type="button" className="adm-btn-ligne" aria-label={`Relevé de ${m.nom}`} onClick={() => imprimer(m)}><Printer size={14} aria-hidden="true" /></button></td>
@@ -137,7 +168,8 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
             </table>
           </div>
           {calcul.reste > 0 && <div className="adm-aide">Les parts sont arrondies au franc inférieur : le reste ({fmtF(calcul.reste)}) va au compte de la réunion.</div>}
-          {calcul.cagnotte === 0 && <Message ton="attente">Aucun intérêt encaissé sur cette épargne avant la date choisie : rien à partager.</Message>}
+          {calcul.cagnotte === 0 && !calcul.manuel && <Message ton="attente">Aucun intérêt encaissé sur cette épargne avant la date choisie : rien à partager. Si les intérêts ont été calculés hors de l'application, choisissez « Fixés à la main ».</Message>}
+          {calcul.manuel && <Message ton="info">Intérêts fixés à la main : total {fmtF(calcul.cagnotte)}. Cet argent (encaissé hors de l'application) est ajouté à l'épargne puis versé à chacun ; c'est noté dans le Log et dans le résumé de la clôture.</Message>}
           {(Object.values(decisions).includes("reconduire") || calcul.pretsOuverts.length > 0) && (
             <Champ label="Nom du nouveau cycle"><input className="adm-input" value={nomNouvelle} onChange={(e) => setNomNouvelle(e.target.value)} /></Champ>
           )}
@@ -182,7 +214,7 @@ function Releve({ membre, epargne, calcul, nomGroupe, decision }) {
         ))}</tbody>
       </table>
       <p>Épargne : <b>{fmtF(membre.capital)}</b> · Nombres : {Math.round(membre.nombres).toLocaleString("fr-FR")} ({membre.pourcentage.toFixed(2)} %)</p>
-      <p>Part des intérêts : <b>{fmtF(membre.interets)}</b> (cagnotte totale {fmtF(calcul.cagnotte)})</p>
+      <p>Part des intérêts : <b>{fmtF(membre.interets)}</b> (cagnotte totale {fmtF(calcul.cagnotte)}{calcul.manuel ? ` — fixés à la main, ${calcul.manuel.taux} % du capital` : ""})</p>
       <p>Total : <b>{fmtF(membre.total)}</b> — {decision === "reconduire" ? "reconduit dans le nouveau cycle" : "à récupérer"}</p>
       <p className="bq-releve-sign">Signature du membre : ____________ &nbsp;&nbsp; Signature du trésorier : ____________</p>
     </div>

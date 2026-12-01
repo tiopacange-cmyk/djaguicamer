@@ -362,7 +362,7 @@ export async function preparerCloture(groupId, epargne, dateCloture) {
 // decisions = { membreId: "recuperer" | "reconduire" }
 // Toute la clôture part en UNE opération : si une étape échoue, rien
 // n'est clôturé et l'épargne reste telle quelle.
-export async function cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle, caisseComptee, saisiPar }) {
+export async function cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle, caisseComptee, saisiPar, interetsManuels = null }) {
   const date = calcul.dateCloture;
   const etapes = [
     // L'épargne ne peut être clôturée qu'une fois
@@ -387,6 +387,9 @@ export async function cloturerEpargneBanque(groupId, epargne, calcul, { decision
     }
     etapes.push(etape.modifier("prets", p.id, { epargne_id: "@nouvelle" }));
   }
+  // Intérêts fixés à la main (encaissés hors de l'application) : leur total
+  // entre d'abord dans l'épargne, pour que les retraits restent justes.
+  if (interetsManuels && calcul.cagnotte > 0) etapes.push(etape.soldeEpargne(epargne.id, calcul.cagnotte));
   for (const m of calcul.membres) {
     if (m.interets > 0) etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Intérêts", montant: m.interets, date, saisiPar }));
     if (m.total <= 0) continue;
@@ -406,6 +409,7 @@ export async function cloturerEpargneBanque(groupId, epargne, calcul, { decision
     parts: calcul.membres.map((m) => ({ membreId: m.membreId, nom: m.nom, capital: m.capital, nombres: m.nombres, interets: m.interets, total: m.total, decision: decisions[m.membreId] || "recuperer" })),
     pretsOuverts: calcul.pretsOuverts.map((p) => ({ id: p.id, membre: p.membre, du: p.etat.totalDu })),
     cloturePar: saisiPar || null,
+    interetsManuels: interetsManuels ? { taux: interetsManuels.taux, total: calcul.cagnotte } : null,
   };
   etapes.push(etape.modifier("epargnes", epargne.id, { statut: "clôturée", date_cloture: date, cloture: resume }));
   const res = await executerOperations(groupId, etapes);
