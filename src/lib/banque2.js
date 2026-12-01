@@ -362,7 +362,10 @@ export async function preparerCloture(groupId, epargne, dateCloture) {
 // decisions = { membreId: "recuperer" | "reconduire" }
 // Toute la clôture part en UNE opération : si une étape échoue, rien
 // n'est clôturé et l'épargne reste telle quelle.
-export async function cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle, caisseComptee, saisiPar, interetsManuels = null }) {
+// repartitions = { membreId: { assurance, fonds: { typeFondsId: montant }, reconduit } } (décision « repartir ») :
+// les parts vont directement dans l'assurance / les fonds du membre (transfert
+// « venant de la clôture », hors caisse de séance), le reste est remis.
+export async function cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle, caisseComptee, saisiPar, interetsManuels = null, repartitions = {} }) {
   const date = calcul.dateCloture;
   const etapes = [
     // L'épargne ne peut être clôturée qu'une fois
@@ -370,7 +373,7 @@ export async function cloturerEpargneBanque(groupId, epargne, calcul, { decision
   ];
   // Un nouveau cycle est créé si quelqu'un reconduit ou si un prêt
   // non soldé doit y être reporté.
-  const avecNouvelle = calcul.membres.some((m) => decisions[m.membreId] === "reconduire") || calcul.pretsOuverts.length > 0;
+  const avecNouvelle = calcul.membres.some((m) => decisions[m.membreId] === "reconduire" || (decisions[m.membreId] === "repartir" && (repartitions[m.membreId]?.reconduit || 0) > 0)) || calcul.pretsOuverts.length > 0;
   if (avecNouvelle) {
     etapes.push(etape.inserer("epargnes", {
       group_id: groupId, nom: nomNouvelle, type: epargne.type || "Personnalisée", solde: 0, statut: "active",
@@ -393,7 +396,23 @@ export async function cloturerEpargneBanque(groupId, epargne, calcul, { decision
   for (const m of calcul.membres) {
     if (m.interets > 0) etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Intérêts", montant: m.interets, date, saisiPar }));
     if (m.total <= 0) continue;
-    if (decisions[m.membreId] === "reconduire" && avecNouvelle) {
+    if (decisions[m.membreId] === "repartir" && repartitions[m.membreId]) {
+      const r = repartitions[m.membreId];
+      const versFonds = Object.entries(r.fonds || {}).filter(([, v]) => Number(v) > 0);
+      const assur = Math.round(Number(r.assurance) || 0);
+      const reconduit = Math.round(Number(r.reconduit) || 0);
+      const verse = assur + versFonds.reduce((t, [, v]) => t + Math.round(Number(v)), 0);
+      const remis = m.total - reconduit - verse;
+      if (remis < 0) throw new Error(`Répartition de ${m.nom} : plus que son total.`);
+      if (reconduit > 0) {
+        etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Transfert", montant: reconduit, date, saisiPar, modePaiement: "report" }));
+        etapes.push(etape.epargne({ epargneId: "@nouvelle", membreId: m.membreId, type: "Versement", montant: reconduit, date, saisiPar, modePaiement: "report" }));
+      }
+      if (verse > 0) etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Retrait", montant: verse, date, saisiPar, modePaiement: "cloture" }));
+      if (assur > 0) etapes.push(etape.assurance({ membreId: m.membreId, type: "Cotisation", delta: assur, date, modePaiement: "cloture" }));
+      for (const [typeFondsId, v] of versFonds) etapes.push(etape.fonds({ membreId: m.membreId, typeFondsId, delta: Math.round(Number(v)), date, modePaiement: "cloture" }));
+      if (remis > 0) etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Retrait", montant: remis, date, saisiPar }));
+    } else if (decisions[m.membreId] === "reconduire" && avecNouvelle) {
       etapes.push(etape.epargne({ epargneId: epargne.id, membreId: m.membreId, type: "Transfert", montant: m.total, date, saisiPar, modePaiement: "report" }));
       etapes.push(etape.epargne({ epargneId: "@nouvelle", membreId: m.membreId, type: "Versement", montant: m.total, date, saisiPar, modePaiement: "report" }));
     } else {
@@ -406,7 +425,7 @@ export async function cloturerEpargneBanque(groupId, epargne, calcul, { decision
   }
   const resume = {
     date, caisseAttendue: calcul.caisseAttendue, caisseComptee: Number(caisseComptee), cagnotte: calcul.cagnotte, reste: calcul.reste,
-    parts: calcul.membres.map((m) => ({ membreId: m.membreId, nom: m.nom, capital: m.capital, nombres: m.nombres, interets: m.interets, total: m.total, decision: decisions[m.membreId] || "recuperer" })),
+    parts: calcul.membres.map((m) => ({ membreId: m.membreId, nom: m.nom, capital: m.capital, nombres: m.nombres, interets: m.interets, total: m.total, decision: decisions[m.membreId] || "recuperer", repartition: decisions[m.membreId] === "repartir" ? repartitions[m.membreId] || null : null })),
     pretsOuverts: calcul.pretsOuverts.map((p) => ({ id: p.id, membre: p.membre, du: p.etat.totalDu })),
     cloturePar: saisiPar || null,
     interetsManuels: interetsManuels ? { taux: interetsManuels.taux, total: calcul.cagnotte } : null,

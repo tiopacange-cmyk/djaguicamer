@@ -2066,3 +2066,4 @@ textarea.adm-input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .lien-bouton { background: none; border: 0; padding: 0; color: var(--gold-text); text-decoration: underline; cursor: pointer; font: inherit; }
 .cl-interet { width: 110px; text-align: right; padding: 6px 8px; }
 .bq-choix-option:disabled { opacity: .55; cursor: not-allowed; }
+.cl-rep { display: grid; grid-template-columns: 1fr 160px; gap: 8px 12px; align-items: center; margin: 10px 0; }

@@ -6,6 +6,10 @@ import { ChampDate, versDateISO, versDateFr } from "../ui/ChampDate";
 import { useConfirmation, fmtF } from "../ui/Confirmation";
 import { Fenetre, Champ, Pastille, Message, Choix, ChampMontant, nombre } from "./communs";
 import { useDroits } from "../ui/Droits";
+import { fetchTypesFonds, fetchFondsTousMembres } from "../lib/fonds";
+import { fetchSoldesAssurance } from "../lib/assurance";
+import { fetchSmsSenderId } from "../lib/groups";
+import { messageCloture } from "./smsCloture";
 
 // ============================================================
 // CLÔTURE D'UNE ÉPARGNE — méthode des nombres (montant × jours)
@@ -37,11 +41,40 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
   const [caisse, setCaisse] = useState("");
   const [motifEcart, setMotifEcart] = useState("");
   const [decisions, setDecisions] = useState({});
-  const [nomNouvelle, setNomNouvelle] = useState(`${epargne.nom} ${new Date().getFullYear() + 1}`);
+  const [nomNouvelle, setNomNouvelle] = useState(`${epargne.nom.replace(/\s*\d{4}$/, "")} ${new Date().getFullYear() + 1}`);
   const [sms, setSms] = useState(true);
   const [fini, setFini] = useState(null);
   const [erreur, setErreur] = useState("");
   const [releve, setReleve] = useState(null);
+  // Répartition vers l'assurance / les fonds (décision « Répartir »)
+  const [repartitions, setRepartitions] = useState({}); // { membreId: { assurance, fonds: { typeId: montant }, reconduit } }
+  const [aRepartir, setARepartir] = useState(null);     // membre dont la fenêtre est ouverte
+  const [typesFonds, setTypesFonds] = useState([]);
+  const [soldesFonds, setSoldesFonds] = useState([]);  // [{ membreId, typeFondsId, solde }]
+  const [soldesAssurance, setSoldesAssurance] = useState({}); // { membreId: solde }
+  const [senderId, setSenderId] = useState("");
+  useEffect(() => {
+    fetchTypesFonds(groupId).then(setTypesFonds).catch(() => {});
+    fetchFondsTousMembres(groupId).then(setSoldesFonds).catch(() => {});
+    fetchSmsSenderId(groupId).then(setSenderId).catch(() => {});
+  }, [groupId]);
+  useEffect(() => {
+    if (!calculBrut) return;
+    fetchSoldesAssurance(groupId, calculBrut.membres.map((m) => ({ id: m.membreId })))
+      .then((x) => setSoldesAssurance(Object.fromEntries(Object.entries(x).map(([id, r]) => [id, Number(r.solde) || 0]))))
+      .catch(() => {});
+  }, [calculBrut, groupId]);
+  const soldeFonds = (membreId, typeId) => Number(soldesFonds.find((x) => x.membreId === membreId && x.typeFondsId === typeId)?.solde) || 0;
+  const resumeRep = (m) => {
+    const r = repartitions[m.membreId]; if (!r) return "";
+    const parts = [];
+    if (r.assurance > 0) parts.push(`Assurance ${fmtF(r.assurance)}`);
+    for (const t of typesFonds) if ((r.fonds?.[t.id] || 0) > 0) parts.push(`${t.nom} ${fmtF(r.fonds[t.id])}`);
+    if (r.reconduit > 0) parts.push(`reconduit ${fmtF(r.reconduit)}`);
+    const verse = (r.assurance || 0) + Object.values(r.fonds || {}).reduce((a, v) => a + (Number(v) || 0), 0) + (r.reconduit || 0);
+    if (m.total - verse > 0) parts.push(`remis ${fmtF(m.total - verse)}`);
+    return parts.join(" · ");
+  };
 
   const calculer = async () => {
     setErreur("");
@@ -68,24 +101,39 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
     if (compte === null) { setErreur("Le comptage de la caisse est obligatoire avant de clôturer."); return; }
     if (ecart !== 0 && !motifEcart.trim()) { setErreur("Il y a un écart de caisse : indique le motif."); return; }
     const reconduits = calcul.membres.filter((m) => decisions[m.membreId] === "reconduire").length;
-    if ((reconduits > 0 || calcul.pretsOuverts.length > 0) && !nomNouvelle.trim()) { setErreur("Donne un nom au nouveau cycle."); return; }
+    const repartis = calcul.membres.filter((m) => decisions[m.membreId] === "repartir");
+    const sansRep = repartis.find((m) => !repartitions[m.membreId]);
+    if (sansRep) { setErreur(`Indique la répartition de ${sansRep.nom} (bouton « Répartir… »).`); return; }
+    const reconduitPartiel = repartis.some((m) => (repartitions[m.membreId]?.reconduit || 0) > 0);
+    if ((reconduits > 0 || reconduitPartiel || calcul.pretsOuverts.length > 0) && !nomNouvelle.trim()) { setErreur("Donne un nom au nouveau cycle."); return; }
+    const totAssur = repartis.reduce((t, m) => t + (repartitions[m.membreId]?.assurance || 0), 0);
+    const totFonds = repartis.reduce((t, m) => t + Object.values(repartitions[m.membreId]?.fonds || {}).reduce((a, v) => a + (Number(v) || 0), 0), 0);
     const res = await executer({
       module: "clotures", niveau: "valider",
       titre: `Clôturer ${epargne.nom} ?`,
       lignes: [["Date de clôture", versDateFr(calcul.dateCloture)], ["Épargne des membres", fmtF(calcul.capitalMembres)],
         ["Intérêts à partager", `${fmtF(calcul.cagnotte)}${calcul.manuel ? " (fixés à la main)" : ""}`],
         ["Caisse attendue", fmtF(calcul.caisseAttendue)], ["Caisse comptée", fmtF(compte)], ecart ? ["Écart", `${ecart > 0 ? "+" : "−"} ${fmtF(Math.abs(ecart))} — ${motifEcart}`] : null,
-        ["Récupèrent", String(calcul.membres.length - reconduits)], ["Reconduisent", String(reconduits)],
+        ["Récupèrent", String(calcul.membres.length - reconduits - repartis.length)], ["Reconduisent", String(reconduits)],
+        repartis.length ? ["Répartissent", `${repartis.length} — assurance ${fmtF(totAssur)} · fonds ${fmtF(totFonds)} (transferts, hors caisse de séance)`] : null,
         calcul.reste ? ["Reste d'arrondi → compte de la réunion", fmtF(calcul.reste)] : null,
         calcul.pretsOuverts.length ? ["Prêts reportés au nouveau cycle", String(calcul.pretsOuverts.length)] : null].filter(Boolean),
       alertes: ["La clôture est définitive : l'épargne passe en « clôturée »."],
       libelleConfirmer: "Clôturer", detailSucces: `${epargne.nom} clôturée`,
-    }, () => cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle: nomNouvelle.trim(), caisseComptee: compte, saisiPar: utilisateur, interetsManuels: calcul.manuel || null }));
+    }, () => cloturerEpargneBanque(groupId, epargne, calcul, { decisions, nomNouvelle: nomNouvelle.trim(), caisseComptee: compte, saisiPar: utilisateur, interetsManuels: calcul.manuel || null, repartitions }));
     if (!res) return;
     if (sms) {
+      // Le nom du groupe n'est répété que si le groupe n'a pas son propre expéditeur SMS.
+      const prefixe = senderId ? "" : (nomGroupe || "");
       for (const m of calcul.membres) {
         if (m.total <= 0) continue;
-        envoyerSMS({ message: `Bonjour ${m.nom}, clôture ${epargne.nom} du ${versDateFr(calcul.dateCloture)} : épargne ${m.capital.toLocaleString("fr-FR")} + intérêts ${m.interets.toLocaleString("fr-FR")} = ${m.total.toLocaleString("fr-FR")} FCFA (${decisions[m.membreId] === "reconduire" ? "reconduit" : "à récupérer"}).`, destinataires: [{ telephone: m.telephone, membreId: m.membreId }], groupId, libelle: "Clôture d'épargne" });
+        const decision = decisions[m.membreId] || "recuperer";
+        const r = repartitions[m.membreId];
+        const rep = decision === "repartir" && r ? {
+          assurance: r.assurance || 0, soldeAssuranceApres: (soldesAssurance[m.membreId] || 0) + (r.assurance || 0), reconduit: r.reconduit || 0,
+          fonds: typesFonds.filter((t) => (r.fonds?.[t.id] || 0) > 0).map((t) => ({ nom: t.nom, montant: r.fonds[t.id], soldeApres: soldeFonds(m.membreId, t.id) + r.fonds[t.id] })),
+        } : null;
+        envoyerSMS({ message: messageCloture({ prefixe, m, decision, rep, epargneNom: epargne.nom, nomNouvelle: nomNouvelle.trim() }), destinataires: [{ telephone: m.telephone, membreId: m.membreId }], groupId, libelle: "Clôture d'épargne" });
       }
     }
     setFini(res);
@@ -170,8 +218,9 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
                     ? <input className="adm-input cl-interet" inputMode="numeric" aria-label={`Intérêts de ${m.nom}`} value={manuels[m.membreId] ?? String(m.interets)}
                         onChange={(e) => setManuels((x) => ({ ...x, [m.membreId]: e.target.value.replace(/\D/g, "") }))} />
                     : fmtF(m.interets)}</td><td className="d num"><b>{fmtF(m.total)}</b></td>
-                  <td><Choix nom={`Décision ${m.nom}`} valeur={decisions[m.membreId]} onChange={(v) => setDecisions((x) => ({ ...x, [m.membreId]: v }))}
-                    options={[{ valeur: "recuperer", libelle: "Récupère" }, { valeur: "reconduire", libelle: "Reconduit" }]} /></td>
+                  <td><Choix nom={`Décision ${m.nom}`} valeur={decisions[m.membreId]} onChange={(v) => { if (v === "repartir") setARepartir(m); else setDecisions((x) => ({ ...x, [m.membreId]: v })); }}
+                    options={[{ valeur: "recuperer", libelle: "Récupère" }, { valeur: "reconduire", libelle: "Reconduit" }, { valeur: "repartir", libelle: "Répartir…" }]} />
+                    {decisions[m.membreId] === "repartir" && <div className="adm-aide">{resumeRep(m)} <button type="button" className="lien-bouton" onClick={() => setARepartir(m)}>modifier</button></div>}</td>
                   <td className="d"><button type="button" className="adm-btn-ligne" aria-label={`Relevé de ${m.nom}`} onClick={() => imprimer(m)}><Printer size={14} aria-hidden="true" /></button></td>
                 </tr>
               ))}</tbody>
@@ -182,7 +231,7 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
           {calcul.reste > 0 && <div className="adm-aide">Les parts sont arrondies au franc inférieur : le reste ({fmtF(calcul.reste)}) va au compte de la réunion.</div>}
           {calcul.cagnotte === 0 && !calcul.manuel && <Message ton="attente">Aucun intérêt encaissé sur cette épargne avant la date choisie : rien à partager. Si les intérêts ont été calculés hors de l'application, choisissez « Fixés à la main ».</Message>}
           {calcul.manuel && <Message ton="info">Intérêts fixés à la main : total {fmtF(calcul.cagnotte)}. Cet argent (encaissé hors de l'application) est ajouté à l'épargne puis versé à chacun ; c'est noté dans le Log et dans le résumé de la clôture.</Message>}
-          {(Object.values(decisions).includes("reconduire") || calcul.pretsOuverts.length > 0) && (
+          {(Object.values(decisions).includes("reconduire") || Object.entries(decisions).some(([id, d]) => d === "repartir" && (repartitions[id]?.reconduit || 0) > 0) || calcul.pretsOuverts.length > 0) && (
             <Champ label="Nom du nouveau cycle"><input className="adm-input" value={nomNouvelle} onChange={(e) => setNomNouvelle(e.target.value)} /></Champ>
           )}
           <label className="bq-case"><input type="checkbox" checked={sms} onChange={(e) => setSms(e.target.checked)} /> Envoyer à chaque membre son montant par SMS</label>
@@ -200,7 +249,7 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
           <table className="bq-table">
             <thead><tr><th>Membre</th><th className="d">Total</th><th>Décision</th><th></th></tr></thead>
             <tbody>{calcul.membres.map((m) => (
-              <tr key={m.membreId}><td>{m.nom}</td><td className="d num"><b>{fmtF(m.total)}</b></td><td>{decisions[m.membreId] === "reconduire" ? "Reconduit" : "Récupère"}</td>
+              <tr key={m.membreId}><td>{m.nom}</td><td className="d num"><b>{fmtF(m.total)}</b></td><td>{decisions[m.membreId] === "reconduire" ? "Reconduit" : decisions[m.membreId] === "repartir" ? `Réparti : ${resumeRep(m)}` : "Récupère"}</td>
                 <td className="d"><button type="button" className="adm-btn-ligne" onClick={() => imprimer(m)}><Printer size={14} aria-hidden="true" /> Relevé</button></td></tr>
             ))}</tbody>
           </table>
@@ -208,13 +257,19 @@ export function ClotureEpargne({ epargne, groupId, nomGroupe, utilisateur, versi
         </>
       )}
 
-      {releve && calcul && <Releve membre={releve} epargne={epargne} calcul={calcul} nomGroupe={nomGroupe} decision={decisions[releve.membreId]} />}
+      {releve && calcul && <Releve membre={releve} epargne={epargne} calcul={calcul} nomGroupe={nomGroupe} decision={decisions[releve.membreId]} repartition={resumeRep(releve)} />}
+      {aRepartir && (
+        <FenetreRepartir membre={aRepartir} typesFonds={typesFonds} actuelle={repartitions[aRepartir.membreId]}
+          soldeAssurance={soldesAssurance[aRepartir.membreId] || 0} soldeFonds={(t) => soldeFonds(aRepartir.membreId, t)}
+          onFermer={() => setARepartir(null)}
+          onValider={(r) => { setRepartitions((x) => ({ ...x, [aRepartir.membreId]: r })); setDecisions((x) => ({ ...x, [aRepartir.membreId]: "repartir" })); setARepartir(null); }} />
+      )}
     </Fenetre>
   );
 }
 
 // Relevé individuel : visible seulement à l'impression.
-function Releve({ membre, epargne, calcul, nomGroupe, decision }) {
+function Releve({ membre, epargne, calcul, nomGroupe, decision, repartition = "" }) {
   return (
     <div className="bq-releve" aria-hidden="true">
       <h2>{nomGroupe} — Relevé d'épargne</h2>
@@ -227,8 +282,50 @@ function Releve({ membre, epargne, calcul, nomGroupe, decision }) {
       </table>
       <p>Épargne : <b>{fmtF(membre.capital)}</b> · Nombres : {Math.round(membre.nombres).toLocaleString("fr-FR")} ({membre.pourcentage.toFixed(2)} %)</p>
       <p>Part des intérêts : <b>{fmtF(membre.interets)}</b> (cagnotte totale {fmtF(calcul.cagnotte)}{calcul.manuel ? ` — fixés à la main, ${calcul.manuel.taux} % du capital` : ""})</p>
-      <p>Total : <b>{fmtF(membre.total)}</b> — {decision === "reconduire" ? "reconduit dans le nouveau cycle" : "à récupérer"}</p>
+      <p>Total : <b>{fmtF(membre.total)}</b> — {decision === "reconduire" ? "reconduit dans le nouveau cycle" : decision === "repartir" ? `réparti : ${repartition}` : "à récupérer"}</p>
       <p className="bq-releve-sign">Signature du membre : ____________ &nbsp;&nbsp; Signature du trésorier : ____________</p>
     </div>
+  );
+}
+
+// Répartition du total d'un membre : assurance, fonds, reconduit ; le reste est remis.
+function FenetreRepartir({ membre, typesFonds, actuelle, soldeAssurance, soldeFonds, onFermer, onValider }) {
+  const [assurance, setAssurance] = useState(String(actuelle?.assurance || ""));
+  const [fonds, setFonds] = useState(() => Object.fromEntries(typesFonds.map((t) => [t.id, String(actuelle?.fonds?.[t.id] || "")])));
+  const [reconduit, setReconduit] = useState(String(actuelle?.reconduit || ""));
+  const [erreur, setErreur] = useState("");
+  const a = nombre(assurance), r = nombre(reconduit);
+  const fv = Object.fromEntries(Object.entries(fonds).map(([k, v]) => [k, nombre(v)]));
+  const total = a + r + Object.values(fv).reduce((s, v) => s + v, 0);
+  const remis = membre.total - total;
+  const valider = () => {
+    setErreur("");
+    if (remis < 0) { setErreur(`La répartition dépasse le total (${fmtF(membre.total)}).`); return; }
+    if (total === 0) { setErreur("Indique au moins un montant (sinon choisis « Récupère »)."); return; }
+    onValider({ assurance: a, fonds: Object.fromEntries(Object.entries(fv).filter(([, v]) => v > 0)), reconduit: r });
+  };
+  return (
+    <Fenetre titre={`Répartir le total de ${membre.nom}`} onFermer={onFermer}>
+      <dl className="conf-lignes"><div className="conf-ligne"><dt>Total à la clôture (épargne + intérêts)</dt><dd>{fmtF(membre.total)}</dd></div></dl>
+      <div className="cl-rep">
+        <span>Assurance <span className="adm-aide">(solde {fmtF(soldeAssurance)}{a ? ` → ${fmtF(soldeAssurance + a)}` : ""})</span></span>
+        <ChampMontant valeur={assurance} onChange={setAssurance} ariaLabel="Montant vers l'assurance" />
+        {typesFonds.map((t) => (
+          <React.Fragment key={t.id}>
+            <span>{t.nom} <span className="adm-aide">(solde {fmtF(soldeFonds(t.id))}{fv[t.id] ? ` → ${fmtF(soldeFonds(t.id) + fv[t.id])}` : ""})</span></span>
+            <ChampMontant valeur={fonds[t.id]} onChange={(v) => setFonds((x) => ({ ...x, [t.id]: v }))} ariaLabel={`Montant vers ${t.nom}`} />
+          </React.Fragment>
+        ))}
+        <span>Reconduit dans le nouveau cycle</span>
+        <ChampMontant valeur={reconduit} onChange={setReconduit} ariaLabel="Montant reconduit" />
+      </div>
+      <dl className="conf-lignes"><div className="conf-ligne"><dt>Récupère en espèces (le reste)</dt><dd className={remis < 0 ? "sms-rouge" : "bq-or"}>{fmtF(Math.max(remis, 0))}</dd></div></dl>
+      <div className="adm-aide">Les montants vont directement dans l'assurance et les fonds du membre (transfert venant de la clôture, sans passer par la caisse de la séance).</div>
+      <Message>{erreur}</Message>
+      <div className="bq-actions-fenetre">
+        <button type="button" className="adm-btn" onClick={onFermer}>Annuler</button>
+        <button type="button" className="adm-btn adm-btn-action" onClick={valider}>Valider la répartition</button>
+      </div>
+    </Fenetre>
   );
 }

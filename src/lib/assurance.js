@@ -96,7 +96,7 @@ export async function fetchHistoriqueAssurance(groupId) {
   const { data, error } = await supabase
     .from("assurance_mouvements")
     .select(`
-      id, type, montant, date_mouvement, solde_apres,
+      id, type, montant, date_mouvement, solde_apres, mode_paiement,
       membre:group_members!membre_id ( id, profile:profiles ( nom_complet ) )
     `)
     .eq("group_id", groupId)
@@ -107,7 +107,7 @@ export async function fetchHistoriqueAssurance(groupId) {
     id: m.id,
     date: m.date_mouvement,
     membre: m.membre?.profile?.nom_complet || "—",
-    type: m.type,
+    type: m.mode_paiement === "cloture" ? `${m.type} (venant de la clôture)` : m.type,
     montant: m.montant,
     solde: m.solde_apres,
   }));

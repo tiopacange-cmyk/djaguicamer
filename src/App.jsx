@@ -14,6 +14,7 @@ import { fetchSeances, creerSeance, enregistrerCompteRendu, supprimerSeance, fet
 import { fetchCaisseRafraichissement, fetchRafraichissements, creerRafraichissement, fetchTypesDepenses, creerTypeDepense, supprimerTypeDepense, fetchDepenses, creerDepense, libelleSourceDepense } from "./lib/depenses";
 import { envoyerSMS } from "./lib/sms";
 import { msgBienvenue } from "./sms/messages";
+import { versGsm } from "./banque/smsCloture";
 import HistoriqueSms from "./sms/HistoriqueSms";
 import SmsCredits from "./sms/SmsCredits";
 import RenvoyerAcces from "./sms/RenvoyerAcces";
@@ -4586,7 +4587,7 @@ function AdminGroupeScreen({ groupId, nomGroupe, slugGroupe = "", utilisateur = 
                         if (m) {
                           const decision = clotureDecisions[m.membreId];
                           envoyerSMS({
-                            message: `Bonjour ${m.nom}, votre cycle "${clotureApercu.epargneNom}" est clôturé. Capital ${fmtFCFA(m.capital)} + intérêt ${fmtFCFA(m.interet)} = ${fmtFCFA(m.total)}, ${decision === "recuperer" ? "à récupérer" : "reconduit pour le cycle suivant"}.`,
+                            message: versGsm(`Bonjour ${m.nom}, votre cycle "${clotureApercu.epargneNom}" est clôturé. Capital ${fmtFCFA(m.capital)} + intérêt ${fmtFCFA(m.interet)} = ${fmtFCFA(m.total)}, ${decision === "recuperer" ? "à récupérer" : "reconduit pour le cycle suivant"}.`),
                             destinataires: [{ telephone: m.telephone, membreId: m.membreId || m.id }],
                             groupId, libelle: "Clôture d'épargne",
                           });

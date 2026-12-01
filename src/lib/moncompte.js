@@ -100,12 +100,12 @@ export async function fetchTableauDeBordMembre(groupId, membreId, limite = 20) {
 
   const { data: mesMouvementsAssurance } = await supabase
     .from("assurance_mouvements")
-    .select("montant, type, date_mouvement")
+    .select("montant, type, date_mouvement, mode_paiement")
     .eq("membre_id", membreId)
     .order("date_mouvement", { ascending: false })
     .limit(limite);
   (mesMouvementsAssurance || []).forEach((m) =>
-    historique.push({ label: `Assurance — ${m.type}`, date: m.date_mouvement, montant: m.type === "Cotisation" ? -m.montant : m.montant })
+    historique.push({ label: `Assurance — ${m.type}${m.mode_paiement === "cloture" ? " (venant de la clôture)" : ""}`, date: m.date_mouvement, montant: m.type === "Cotisation" ? -m.montant : m.montant })
   );
 
   historique.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
